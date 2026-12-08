@@ -103,7 +103,7 @@ def search_fields(case, filename, requirement):
     # The header is a reference to the inspected spec, not evidence of a match.
     return Search(filename, True, Citation(filename, 1, ','.join(SCHEMA)), tuple(matches))
 
-
+#checks 
 def coverage(requirement, searches):
     return {
         field.visit for search in searches for field in search.matched_rows
@@ -111,27 +111,26 @@ def coverage(requirement, searches):
     }.intersection(requirement.visits)
 
 
+# Step One: analyze() compares a buncha files to each other to understand the steps to be taken next.
+# Case is your input files
 def analyze(case, policy):
     requirements = read_requirements(case, 'protocol.md')
-    sap = read_requirements(case, 'sap.md') if (case / 'sap.md').is_file() else {}
     findings, trace = [], []
 
+    # Example: requirement has (hba1c: baseline + week 24) and (plasma: baseline + week 24). csv_fields has plasma but not hba1c.
     for requirement in requirements.values():
         def record(actor, event, **details):
             trace.append(dict(outcome=requirement.outcome, actor=actor, event=event, **details))
 
-        planned = sap.get(requirement.outcome)
-        aligned = bool(planned and measurement_key(planned.measurement) == measurement_key(requirement.measurement)
-                       and set(planned.visits) == set(requirement.visits))
-        record('controller', 'read_requirement', protocol=asdict(requirement.source),
-               sap=asdict(planned.source) if planned else None, aligned=aligned)
-        searches = [search_fields(case, CRF, requirement)]
+        searches = [search_fields(case, CRF, requirement)] # match CRF fields to requirements in protocol.md
         record('tool', 'search_fields', **asdict(searches[0]))
         initial_missing = [visit for visit in requirement.visits if visit not in coverage(requirement, searches)]
         initial = ('Provisionally add a CRF field for ' + ', '.join(initial_missing) + ' if no other source covers it.'
                    if initial_missing else 'Keep the existing CRF fields.')
         record('investigator', 'initial_recommendation', detail=initial)
 
+        # match lab_feed (measurements given by lab) to requirements in protocol.md. Inspect_lab appends to list (searches).
+        # Coverage does the actual checking of whether the lab_feed covers the requirements.
         def inspect_lab():
             result = search_fields(case, LAB, requirement)
             searches.append(result)
@@ -139,9 +138,14 @@ def analyze(case, policy):
 
         def context():
             matched = coverage(requirement, searches)
-            return dict(requirement=asdict(requirement), sap_aligned=aligned,
+            return dict(requirement=asdict(requirement),
                         missing_visits=[visit for visit in requirement.visits if visit not in matched],
                         searches=[asdict(search) for search in searches])
+
+        # gut check: missing vs covered vs unknown. 
+        # Missing = CRF fields are missing. Inspect lab_feed. If done but still missing, reviewer escalates.
+        # Unknown/Gap = After searches, visit is still unmatched. Reviewer accepts but controllor records gap.
+        # Covered = all visits matched by some source. No further action needed.
 
         choices = ('inspect_lab', 'submit') if initial_missing else ('submit',)
         action = policy.choose('investigator', context(), choices)
@@ -160,7 +164,7 @@ def analyze(case, policy):
 
         missing = context()['missing_visits']
         evidence_incomplete = len(searches) < 2 or any(not search.available for search in searches)
-        if not aligned or verdict['action'] == 'escalate' or (missing and evidence_incomplete):
+        if verdict['action'] == 'escalate' or (missing and evidence_incomplete):
             status, final = 'unknown', 'Ask the study team to resolve the missing, unverified or conflicting evidence.'
         elif missing:
             status = 'gap_in_supplied_specs'
@@ -172,13 +176,13 @@ def analyze(case, policy):
             status, final = 'covered', 'Keep the existing CRF fields.'
         # The controller derives coverage from the visited rows. Model output never supplies a citation or final status.
         record('controller', 'final_finding', status=status, missing_visits=missing, detail=final)
-        findings.append(dict(requirement=asdict(requirement), sap=asdict(planned.source) if planned else None,
+        findings.append(dict(requirement=asdict(requirement),
                              searches=[asdict(search) for search in searches], initial=initial, final=final,
                              status=status, missing_visits=missing))
 
     return dict(mode=policy.name, findings=findings, trace=trace)
 
-
+# Step Two CLI output + md and json files.
 def render_report(run):
     def cite(source):
         return f'`{source["file"]}:{source["line"]}`'
@@ -189,7 +193,7 @@ def render_report(run):
     for finding in run['findings']:
         req = finding['requirement']
         lines += [f'## {req["outcome"]} · {req["measurement"]} · {", ".join(req["visits"])}', '',
-                  f'- **Requirement:** {cite(req["source"])}' + (f' and {cite(finding["sap"])}' if finding['sap'] else ''),
+                  f'- **Requirement:** {cite(req["source"])}',
                   f'- **First recommendation:** {finding["initial"]}']
         for search in finding['searches']:
             if not search['available']:
