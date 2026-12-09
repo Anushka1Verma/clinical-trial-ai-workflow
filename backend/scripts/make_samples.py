@@ -1,8 +1,9 @@
 """Build synthetic study inputs for protocol APD334-302 (ELEVATE UC 12, etrasimod).
 
-The protocol PDF is real (posted on ClinicalTrials.gov, NCT03996369). The CRF template,
-SAP template, lab feed and reviewed field spec are SYNTHETIC: written for this demo so
-the whole Phase 1 flow can run on a real protocol.
+The protocol PDF is real (posted on ClinicalTrials.gov, NCT03996369). The lab feed, the
+optional CRF and SAP templates, and the reviewed field spec are SYNTHETIC: written for
+this demo so the whole Phase 1 flow can run on a real protocol. The protocol defines the
+fields; the templates are an add-on (run_phase1.py --no-templates runs without them).
 
 The lab feed deliberately disagrees with the protocol in a few places, so the run shows
 each kind of ticket:
@@ -486,6 +487,8 @@ def main() -> None:
             "key": key,
             "label": label,
             "description": DESCRIPTIONS[key],
+            # creatinine clearance is asked for by the templates but the protocol uses eGFR
+            "found_in": "template" if key == "crcl_eligibility" else "both",
             "source_template": source,
             "template_location": LOCATIONS[key],
             "parameter": parameter,

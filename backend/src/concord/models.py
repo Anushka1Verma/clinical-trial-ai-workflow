@@ -23,6 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from concord.contracts import (
     ArtifactKind,
+    FieldOrigin,
     FieldStatus,
     FileKind,
     JobStatus,
@@ -92,7 +93,8 @@ class Workflow(Base):
     # Each start / re-run of Phase 1 gets a new number; extracted rules and tickets
     # carry the run they belong to, so earlier runs stay in the history.
     run_no: Mapped[int] = mapped_column(Integer, default=0)
-    # Field spec state. The fingerprint identifies the template pair it was built from.
+    # Field spec state. The fingerprint identifies the protocol (+ templates, if any) it was
+    # built from; the same fingerprint means the confirmed spec can be reused.
     spec_fingerprint: Mapped[str | None] = mapped_column(String(64), index=True)
     spec_confirmed_at: Mapped[datetime | None] = ts()
     spec_confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
@@ -118,7 +120,10 @@ class Workflow(Base):
 
 
 class SourceFile(Base):
-    """One of the four uploaded inputs. Re-uploading a kind replaces the row."""
+    """One uploaded input: protocol, lab feed, or an optional CRF/SAP template.
+
+    Re-uploading a kind replaces the row.
+    """
 
     __tablename__ = "source_files"
     __table_args__ = (UniqueConstraint("workflow_id", "kind"),)
@@ -153,7 +158,11 @@ class FieldDefinition(Base):
     key: Mapped[str] = mapped_column(String(128))
     label: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text, default="")
-    source_template: Mapped[TemplateSource] = mapped_column(enum_col(TemplateSource))
+    found_in: Mapped[FieldOrigin] = mapped_column(
+        enum_col(FieldOrigin), default=FieldOrigin.PROTOCOL, server_default="protocol"
+    )
+    protocol_location: Mapped[str] = mapped_column(Text, default="", server_default="")
+    source_template: Mapped[TemplateSource | None] = mapped_column(enum_col(TemplateSource))
     template_location: Mapped[str] = mapped_column(Text, default="")
     parameter: Mapped[str] = mapped_column(String(128), default="")
     loinc_code: Mapped[str | None] = mapped_column(String(32))

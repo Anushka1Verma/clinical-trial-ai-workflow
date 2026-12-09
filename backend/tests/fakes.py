@@ -1,10 +1,11 @@
-"""Test doubles and sample files: templates, protocol passages, lab feeds and a fake LLM."""
+"""Test doubles and sample files: protocol passages, optional templates, lab feeds, a fake LLM."""
 
 import io
 import re
 
 from docx import Document
 
+from concord.pipeline.discovery import DiscoveryAnswer
 from concord.pipeline.extraction import ExtractionAnswer
 from concord.pipeline.field_spec import DraftSpec
 from concord.pipeline.protocol import ParsedProtocol, Passage
@@ -90,6 +91,39 @@ PASSAGES = [
     ),
 ]
 
+# What the LLM "finds" in PASSAGES. Keys differ from the template keys on purpose: when
+# templates are uploaded, the template's key wins for a field both name. The last one
+# cites a passage it was not shown and must be dropped.
+DISCOVERED = {
+    "fields": [
+        {
+            "key": "alt_interruption",
+            "label": "ALT interruption rule",
+            "parameter": "ALT",
+            "timepoint": "any",
+            "search_terms": ["hepatic toxicity", "interrupted"],
+            "passage_ids": [1],
+        },
+        {
+            "key": "platelet_exclusion",
+            "label": "Platelet count exclusion",
+            "parameter": "Platelet count",
+            "timepoint": "any",  # wrong: the Exclusion heading makes it "screening"
+            "search_terms": ["platelet count", "screening"],
+            "passage_ids": [2],
+        },
+        {
+            "key": "crcl_stop",
+            "label": "Creatinine clearance discontinuation",
+            "parameter": "Creatinine clearance",
+            "timepoint": "any",
+            "search_terms": ["renal", "creatinine clearance"],
+            "passage_ids": [3],
+        },
+        {"key": "ghost", "label": "Ghost", "parameter": "Lipase", "passage_ids": [99]},
+    ]
+}
+
 PROTOCOL_RULES = {
     "alt_hepatotoxicity_stop": [
         {
@@ -151,10 +185,18 @@ def lab_csv(*rows: str) -> bytes:
 
 
 class FakeLLM:
-    """Answers the two Phase 1 questions from canned data and records every call."""
+    """Answers the Phase 1 questions (protocol fields, template fields, rules) from canned
+    data and records every call."""
 
-    def __init__(self, spec=DRAFT_SPEC, rules=PROTOCOL_RULES, error: Exception | None = None):
+    def __init__(
+        self,
+        spec=DRAFT_SPEC,
+        rules=PROTOCOL_RULES,
+        error: Exception | None = None,
+        discovered=DISCOVERED,
+    ):
         self.spec = spec
+        self.discovered = discovered
         self.rules = rules
         self.error = error
         self.calls: list[str] = []
@@ -163,6 +205,8 @@ class FakeLLM:
         self.calls.append(schema.__name__)
         if self.error is not None:
             raise self.error
+        if schema is DiscoveryAnswer:
+            return DiscoveryAnswer.model_validate(self.discovered)
         if schema is DraftSpec:
             return DraftSpec.model_validate(self.spec)
         if schema is ExtractionAnswer:

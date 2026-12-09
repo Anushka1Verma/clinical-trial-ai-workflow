@@ -310,3 +310,224 @@ def test_rule_for_another_test_or_timepoint_does_not_fit():
     assert field_mismatch(alc.model_copy(update={"parameter": "ANC"}), screening).startswith(
         "Different timepoint"
     )
+
+
+# ---------------------------------------------------------------- protocol defines the fields
+
+
+def test_discovery_reads_candidates_merges_repeats_and_trusts_headings():
+    from concord.pipeline.discovery import DiscoveryAnswer, discover_fields, is_candidate
+    from concord.pipeline.protocol import Passage
+
+    synopsis = Passage(1, "Platelet count >= 100 x 10^9/L.", "Synopsis > Inclusion Criteria", [5])
+    body = Passage(2, "Platelet count >= 100 x 10^9/L.", "4.1 Inclusion Criteria", [31])
+    alc = Passage(3, "If ALC < 200 cells/uL, interrupt treatment.", "6.3 Lymphocytes", [40])
+    prose = Passage(4, "Subjects attend 12 visits over 52 weeks.", "3 Study design", [20])
+    assert [is_candidate(p) for p in (synopsis, body, alc, prose)] == [True, True, True, False]
+
+    class LLM:
+        calls = 0
+
+        def chat_json(self, system, user, schema):
+            LLM.calls += 1
+            assert "[passage 4]" not in user  # not a candidate: never sent
+            return DiscoveryAnswer.model_validate(
+                {
+                    "fields": [
+                        # Found twice (synopsis and body) under different keys: one field.
+                        {
+                            "key": "plt_incl",
+                            "label": "Platelets",
+                            "parameter": "Platelet count",
+                            "timepoint": "any",
+                            "search_terms": ["platelet"],
+                            "passage_ids": [1],
+                        },
+                        {
+                            "key": "platelet_min",
+                            "label": "Platelet minimum",
+                            "parameter": "Platelets",
+                            "timepoint": "screening",
+                            "search_terms": ["inclusion"],
+                            "passage_ids": [2],
+                        },
+                        {
+                            "key": "alc_interrupt",
+                            "label": "ALC interruption",
+                            "parameter": "ALC",
+                            "timepoint": "any",
+                            "passage_ids": [3],
+                        },
+                        {
+                            "key": "invented",
+                            "label": "Lipase",
+                            "parameter": "Lipase",
+                            "passage_ids": [77],
+                        },
+                    ]
+                }
+            )
+
+    specs = discover_fields([synopsis, body, alc, prose], LLM())
+    assert LLM.calls == 1
+    assert [s.key for s in specs] == ["plt_incl", "alc_interrupt"]
+    plt = specs[0]
+    assert plt.timepoint == "screening"  # the Inclusion heading decides, not the LLM's "any"
+    assert (
+        plt.protocol_location
+        == "p. 5 (Synopsis > Inclusion Criteria); p. 31 (4.1 Inclusion Criteria)"
+    )
+    assert plt.search_terms == ["platelet", "inclusion"]
+    assert plt.found_in == "protocol" and plt.source_template is None
+
+
+def spec(key, parameter, timepoint="", **kw):
+    return FieldSpec(key=key, label=parameter, parameter=parameter, timepoint=timepoint, **kw)
+
+
+def test_templates_check_and_extend_the_protocol_fields():
+    from concord.pipeline.field_spec import combine
+
+    protocol = [
+        spec("platelet_exclusion", "Platelet count", "screening", protocol_location="p. 31"),
+        spec("alt_stop", "ALT", "any"),
+        spec("anc_screening", "ANC", "screening"),
+    ]
+    templates = [
+        spec(
+            "platelets_eligibility",
+            "Platelets",
+            found_in="template",
+            source_template=TemplateSource.CRF,
+            template_location="CRF > Labs > row 2",
+        ),
+        spec(
+            "anc_on_treatment",
+            "ANC",
+            "any",
+            found_in="template",
+            source_template=TemplateSource.SAP,
+        ),  # a different timepoint: a different field
+        spec(
+            "hba1c_eligibility",
+            "HbA1c",
+            "screening",
+            found_in="template",
+            source_template=TemplateSource.SAP,
+        ),
+    ]
+    specs, carried = combine(protocol, templates)
+    by_key = {s.key: s for s in specs}
+    assert list(by_key) == [
+        "platelets_eligibility",  # protocol field, template's key
+        "alt_stop",
+        "anc_screening",
+        "anc_on_treatment",
+        "hba1c_eligibility",
+    ]
+    assert by_key["platelets_eligibility"].found_in == "both"
+    assert by_key["platelets_eligibility"].protocol_location == "p. 31"
+    assert by_key["platelets_eligibility"].template_location == "CRF > Labs > row 2"
+    assert by_key["alt_stop"].found_in == "protocol"  # no template asks: still a field
+    assert by_key["anc_on_treatment"].found_in == "template"
+    assert by_key["hba1c_eligibility"].found_in == "template"  # guard: kept, will be flagged
+    assert carried == 0
+
+    # No templates at all: the protocol's fields, unchanged.
+    assert combine(protocol)[0] == protocol
+
+
+def test_rerun_carries_over_confirmed_fields():
+    from concord.pipeline.field_spec import combine
+
+    previous = [
+        spec("plt_reviewed", "Platelets", "screening", description="Reviewed wording."),
+        spec("crcl_stop", "Creatinine clearance", "any"),
+    ]
+    new_protocol = [spec("platelet_min", "Platelet count", "screening"), spec("ast", "AST", "any")]
+    specs, carried = combine(new_protocol, None, previous)
+    assert carried == 1
+    assert [s.key for s in specs] == ["plt_reviewed", "ast", "crcl_stop"]
+    assert specs[0].description == "Reviewed wording."
+    assert specs[2].protocol_location == "Not found in this protocol version."
+
+
+def test_discovery_drops_non_lab_tests_and_merges_name_variants():
+    from concord.pipeline.discovery import DiscoveryAnswer, discover_fields
+    from concord.pipeline.protocol import Passage
+
+    p = Passage(1, "eGFR >= 30 mL/min; heart rate < 50 bpm; FEV1 < 70%.", "Exclusions", [33])
+
+    class LLM:
+        def chat_json(self, system, user, schema):
+            return DiscoveryAnswer.model_validate(
+                {
+                    "fields": [
+                        {
+                            "key": "egfr",
+                            "label": "eGFR",
+                            "parameter": "Estimated glomerular filtration rate",
+                            "passage_ids": [1],
+                        },
+                        {
+                            "key": "egfr_2",
+                            "label": "eGFR",
+                            "parameter": "Estimated glomerular filtration rate (eGFR)",
+                            "passage_ids": [1],
+                        },
+                        {
+                            "key": "hr",
+                            "label": "Heart rate",
+                            "parameter": "Heart rate",
+                            "passage_ids": [1],
+                        },
+                        {"key": "fev1", "label": "FEV1", "parameter": "FEV1", "passage_ids": [1]},
+                    ]
+                }
+            )
+
+    assert [s.key for s in discover_fields([p], LLM())] == ["egfr"]
+
+
+def test_crf_and_sap_rows_for_one_rule_join_one_field():
+    from concord.pipeline.field_spec import combine
+
+    protocol = [spec("alt_stop", "ALT/AST", "any")]
+    templates = [
+        spec(
+            "alt_crf",
+            "ALT",
+            "any",
+            found_in="template",
+            source_template=TemplateSource.CRF,
+            template_location="CRF > 5.1",
+        ),
+        spec(
+            "alt_sap",
+            "ALT",
+            "any",
+            found_in="template",
+            source_template=TemplateSource.SAP,
+            template_location="SAP > 9.4",
+        ),
+    ]
+    [field], _ = combine(protocol, templates)
+    assert (field.key, field.found_in, field.source_template) == ("alt_crf", "both", "both")
+    assert field.template_location == "CRF > 5.1; SAP > 9.4"
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [
+        ("Hemoglobin A1c", "HbA1c", True),
+        ("Absolute neutrophil count (ANC)", "ANC", True),
+        ("Platelets", "Platelet count", True),
+        ("Hemoglobin", "HbA1c", False),
+        ("Absolute lymphocyte count", "ANC", False),
+        ("Absolute lymphocyte count", "ALC", True),
+    ],
+)
+def test_lab_test_names_compare_loosely(a, b, same):
+    from concord.pipeline.normalize import lab_test_words
+
+    assert (lab_test_words(a) == lab_test_words(b)) is same

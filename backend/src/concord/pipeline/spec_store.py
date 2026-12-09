@@ -25,6 +25,8 @@ def to_spec(row: FieldDefinition) -> FieldSpec:
         key=row.key,
         label=row.label,
         description=row.description,
+        found_in=row.found_in,
+        protocol_location=row.protocol_location or "",
         source_template=row.source_template,
         template_location=row.template_location,
         parameter=row.parameter,
@@ -65,6 +67,8 @@ def save_spec(session: Session, wf: Workflow, specs: list[FieldSpec], origin: st
                 key=s.key,
                 label=s.label,
                 description=s.description,
+                found_in=s.found_in,
+                protocol_location=s.protocol_location,
                 source_template=s.source_template,
                 template_location=s.template_location,
                 parameter=s.parameter,
@@ -79,11 +83,11 @@ def save_spec(session: Session, wf: Workflow, specs: list[FieldSpec], origin: st
 
 
 def find_confirmed(session: Session, fingerprint: str, exclude_id: int) -> Workflow | None:
-    """Another workflow whose spec for the same templates was confirmed by a person.
+    """Another workflow whose spec for the same inputs was confirmed by a person.
 
     Args:
         session: Open session.
-        fingerprint: template_fingerprint of the CRF + SAP pair.
+        fingerprint: field_spec.spec_fingerprint of the protocol (+ templates, if any).
         exclude_id: The asking workflow (not a candidate for itself).
 
     Returns:
@@ -140,9 +144,7 @@ def confirm_spec(session: Session, wf: Workflow, user_id: int) -> None:
         EventType.FIELD_SPEC_CONFIRMED,
         workflow=wf,
         actor_id=user_id,
-        payload=FieldSpecConfirmed(
-            fields=len(wf.fields), template_fingerprint=wf.spec_fingerprint or ""
-        ),
+        payload=FieldSpecConfirmed(fields=len(wf.fields), fingerprint=wf.spec_fingerprint or ""),
     )
     proceed_to_extraction(
         session,

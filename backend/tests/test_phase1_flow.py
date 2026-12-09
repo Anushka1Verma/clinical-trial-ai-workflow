@@ -12,13 +12,12 @@ API = "/api/v1"
 PDF = b"%PDF-1.4 fake protocol"
 
 
-def files(lab: bytes):
-    return {
-        "crf_template": ("crf.docx", CRF_DOCX),
-        "sap_template": ("sap.docx", SAP_DOCX),
-        "protocol": ("protocol.pdf", PDF),
-        "lab_feed": ("labs.csv", lab),
-    }
+def files(lab: bytes, templates: bool = True):
+    """The upload set: protocol and lab feed, plus the optional templates."""
+    upload = {"protocol": ("protocol.pdf", PDF), "lab_feed": ("labs.csv", lab)}
+    if templates:
+        upload |= {"crf_template": ("crf.docx", CRF_DOCX), "sap_template": ("sap.docx", SAP_DOCX)}
+    return upload
 
 
 @pytest.fixture
@@ -64,7 +63,9 @@ def start_and_confirm(client, wf_id):
 def test_full_phase1_flow_to_validated_dataset(client, fake_llm, fake_parser):
     wf_id = new_workflow(client, files(lab_csv("alt", "plt_75", "crcl")))
 
-    # 1. Field spec drafted by the LLM; the made-up field (no template item) is dropped.
+    # 1. Field spec: found in the protocol, matched with the templates. The template's
+    #    key is kept for a field both name; made-up fields (no passage / no template
+    #    item behind them) are dropped.
     client.post(f"{API}/workflows/{wf_id}/start")
     run_until_idle()
     assert state(client, wf_id) == ("field_spec", "needs_review")
@@ -77,6 +78,10 @@ def test_full_phase1_flow_to_validated_dataset(client, fake_llm, fake_parser):
     assert spec["confirmed_at"] is None
     assert spec["fields"][0]["template_location"].startswith("CRF > 6 Laboratory safety > Table 1")
     assert spec["fields"][2]["source_template"] == "sap"
+    assert {f["found_in"] for f in spec["fields"]} == {"both"}
+    assert spec["fields"][0]["protocol_location"] == "p. 45 (6 Safety > 6.2 Hepatic toxicity)"
+    # The protocol's "Exclusion" heading decides the timepoint, not the LLM's "any".
+    assert spec["fields"][1]["timepoint"] == "screening"
 
     # 2. Confirm -> extraction -> consistency check.
     assert client.post(f"{API}/workflows/{wf_id}/field-spec/confirm").status_code == 200
@@ -135,7 +140,7 @@ def test_full_phase1_flow_to_validated_dataset(client, fake_llm, fake_parser):
     assert by_key["platelets_eligibility"]["resolution"]["action"] == "use_protocol"
 
     kinds = {a["kind"] for a in client.get(f"{API}/workflows/{wf_id}/artifacts").json()}
-    assert kinds == {"protocol_json", "validated_dataset"}
+    assert kinds == {"protocol_json", "protocol_passages", "validated_dataset"}
     events = {e["type"] for e in client.get(f"{API}/workflows/{wf_id}/events").json()}
     assert {
         "field_spec.drafted",
@@ -207,8 +212,11 @@ def test_rerun_after_fixing_the_lab_feed_reuses_the_spec(client, fake_llm, fake_
     assert r.status_code == 202 and r.json()["run_no"] == 2
     run_until_idle()
 
-    # Templates unchanged: no new spec draft, straight to extraction and check.
+    # Protocol and templates unchanged: no new spec draft, no new parse, straight to
+    # extraction and check.
+    assert fake_llm.calls.count("DiscoveryAnswer") == 1
     assert fake_llm.calls.count("DraftSpec") == 1
+    assert fake_parser.calls == 1
     assert state(client, wf_id) == ("consistency_check", "needs_review")
     old = client.get(f"{API}/workflows/{wf_id}/tickets?run=1").json()
     assert {t["status"] for t in old} == {"superseded"}
@@ -219,7 +227,7 @@ def test_rerun_after_fixing_the_lab_feed_reuses_the_spec(client, fake_llm, fake_
     )
 
 
-def test_second_workflow_with_same_templates_reuses_confirmed_spec(client, fake_llm, fake_parser):
+def test_second_workflow_with_same_files_reuses_confirmed_spec(client, fake_llm, fake_parser):
     first = new_workflow(client, files(lab_csv("alt", "plt_100", "crcl")))
     start_and_confirm(client, first)
 
@@ -229,6 +237,7 @@ def test_second_workflow_with_same_templates_reuses_confirmed_spec(client, fake_
     spec = client.get(f"{API}/workflows/{second}/field-spec").json()
     assert spec["reused_from_workflow_id"] == first
     assert {f["origin"] for f in spec["fields"]} == {"reused"}
+    assert fake_llm.calls.count("DiscoveryAnswer") == 1
     assert fake_llm.calls.count("DraftSpec") == 1
     assert state(client, second) == ("consistency_check", "needs_review")
 
@@ -263,15 +272,106 @@ def test_field_spec_can_be_edited_before_confirming(client, fake_llm, fake_parse
     ]
 
 
-def test_start_requires_all_four_files(client):
+def test_start_requires_the_protocol_and_lab_feed_only(client):
     wf_id = new_workflow(client, {"protocol": ("protocol.pdf", PDF)})
     r = client.post(f"{API}/workflows/{wf_id}/start")
     assert r.status_code == 422 and "lab_feed" in r.json()["detail"]
-    assert set(client.get(f"{API}/workflows/{wf_id}").json()["missing_files"]) == {
-        "crf_template",
-        "sap_template",
-        "lab_feed",
+    # The templates are optional, so they are never listed as missing.
+    assert client.get(f"{API}/workflows/{wf_id}").json()["missing_files"] == ["lab_feed"]
+
+
+def lab_csv_with_keys(*rows: str) -> bytes:
+    """A lab feed keyed to the protocol's own field keys (no templates were used)."""
+    rename = {
+        "alt_hepatotoxicity_stop": "alt_interruption",
+        "platelets_eligibility": "platelet_exclusion",
+        "crcl_discontinue": "crcl_stop",
     }
+    text = lab_csv(*rows).decode()
+    for old, new in rename.items():
+        text = text.replace(old, new)
+    return text.encode()
+
+
+def test_without_templates_the_protocol_alone_defines_the_fields(client, fake_llm, fake_parser):
+    fake_llm.rules = {
+        new: fake_llm.rules[old]
+        for old, new in [
+            ("alt_hepatotoxicity_stop", "alt_interruption"),
+            ("platelets_eligibility", "platelet_exclusion"),
+            ("crcl_discontinue", "crcl_stop"),
+        ]
+    }
+    wf_id = new_workflow(
+        client, files(lab_csv_with_keys("alt", "plt_100", "crcl"), templates=False)
+    )
+    client.post(f"{API}/workflows/{wf_id}/start")
+    run_until_idle()
+
+    spec = client.get(f"{API}/workflows/{wf_id}/field-spec").json()["fields"]
+    assert [f["key"] for f in spec] == ["alt_interruption", "platelet_exclusion", "crcl_stop"]
+    assert {(f["found_in"], f["source_template"]) for f in spec} == {("protocol", None)}
+    assert "DraftSpec" not in fake_llm.calls  # no template to read
+
+    assert client.post(f"{API}/workflows/{wf_id}/field-spec/confirm").status_code == 200
+    run_until_idle()
+    fields = {
+        f["field_key"]: f["status"] for f in client.get(f"{API}/workflows/{wf_id}/fields").json()
+    }
+    assert fields["alt_interruption"] == "matched"
+    assert fields["platelet_exclusion"] == "matched"
+    tickets = [t["field_key"] for t in client.get(f"{API}/workflows/{wf_id}/tickets").json()]
+    assert tickets == ["crcl_stop"]  # the LLM's misread quote is still caught
+
+
+def test_a_template_field_the_protocol_lacks_is_added_and_flagged(client, fake_llm, fake_parser):
+    # The protocol (as found) has no creatinine clearance rule; the SAP template asks for it.
+    fake_llm.discovered = {"fields": fake_llm.discovered["fields"][:2]}
+    fake_llm.rules = {k: v for k, v in fake_llm.rules.items() if k != "crcl_discontinue"}
+    wf_id = new_workflow(client, files(lab_csv("alt", "plt_100", "crcl")))
+    client.post(f"{API}/workflows/{wf_id}/start")
+    run_until_idle()
+    spec = {f["key"]: f for f in client.get(f"{API}/workflows/{wf_id}/field-spec").json()["fields"]}
+    assert spec["crcl_discontinue"]["found_in"] == "template"
+    assert spec["crcl_discontinue"]["source_template"] == "sap"
+
+    client.post(f"{API}/workflows/{wf_id}/field-spec/confirm")
+    run_until_idle()
+    [ticket] = client.get(f"{API}/workflows/{wf_id}/tickets").json()
+    assert (ticket["field_key"], ticket["reason"]) == ("crcl_discontinue", "missing_in_protocol")
+
+
+def test_new_protocol_version_finds_fields_again_and_keeps_confirmed_ones(
+    client, fake_llm, fake_parser
+):
+    wf_id = new_workflow(client, files(lab_csv("alt", "plt_100", "crcl"), templates=False))
+    client.post(f"{API}/workflows/{wf_id}/start")
+    run_until_idle()
+    # The reviewer renames a field to match the lab feed, then confirms.
+    spec = client.get(f"{API}/workflows/{wf_id}/field-spec").json()["fields"]
+    spec[0] |= {"key": "alt_hepatotoxicity_stop", "label": "ALT (reviewed)"}
+    client.put(f"{API}/workflows/{wf_id}/field-spec", json={"fields": spec})
+    client.post(f"{API}/workflows/{wf_id}/field-spec/confirm")
+    run_until_idle()
+
+    # Amendment: a new protocol PDF is uploaded and Phase 1 re-run.
+    client.put(
+        f"{API}/workflows/{wf_id}/files/protocol",
+        files={"file": ("protocol_v2.pdf", PDF + b" amendment 1")},
+    )
+    client.post(f"{API}/workflows/{wf_id}/rerun")
+    run_until_idle()
+    assert state(client, wf_id) == ("field_spec", "needs_review")
+    assert fake_parser.calls == 2 and fake_llm.calls.count("DiscoveryAnswer") == 2
+    again = client.get(f"{API}/workflows/{wf_id}/field-spec").json()["fields"]
+    assert again[0]["key"] == "alt_hepatotoxicity_stop"  # the reviewer's key and label win
+    assert again[0]["label"] == "ALT (reviewed)"
+    drafted = [
+        e
+        for e in client.get(f"{API}/workflows/{wf_id}/events").json()
+        if e["type"] == "field_spec.drafted"
+    ]
+    assert drafted[0]["payload"]["carried_over"] == 3  # events are newest first
 
 
 @pytest.mark.parametrize(

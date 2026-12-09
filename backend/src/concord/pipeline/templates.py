@@ -1,9 +1,10 @@
-"""Read the CRF and SAP .docx templates into numbered items the LLM can look at.
+"""Read the optional CRF and SAP .docx templates into numbered items the LLM can look at.
 
 No AI here: this walks the Word document in reading order and turns every
 paragraph and every table row into a `TemplateItem` that remembers where it
 came from (template, heading, table/row). The field spec builder then sends
-these items to the LLM and asks which of them are lab-rule fields.
+these items to the LLM and asks which of them ask for a lab rule; those are matched
+against the fields found in the protocol (field_spec.combine).
 """
 
 from collections.abc import Iterator
@@ -154,16 +155,18 @@ def read_docx_template(path: Path, source: TemplateSource, start_id: int = 1) ->
     return items
 
 
-def read_templates(crf_path: Path, sap_path: Path) -> list[TemplateItem]:
-    """Read both templates into one numbered list (CRF first, then SAP).
+def read_templates(crf_path: Path | None, sap_path: Path | None) -> list[TemplateItem]:
+    """Read the templates that were given into one numbered list (CRF first, then SAP).
 
     Args:
-        crf_path: The CRF template (.docx).
-        sap_path: The SAP template (.docx).
+        crf_path: The CRF template (.docx), or None when there is none.
+        sap_path: The SAP template (.docx), or None when there is none.
 
     Returns:
-        All items; ids run on from the CRF into the SAP.
+        All items; ids run on from the CRF into the SAP. Empty when neither is given.
     """
-    crf = read_docx_template(crf_path, TemplateSource.CRF)
-    sap = read_docx_template(sap_path, TemplateSource.SAP, start_id=len(crf) + 1)
+    crf = read_docx_template(crf_path, TemplateSource.CRF) if crf_path else []
+    sap = (
+        read_docx_template(sap_path, TemplateSource.SAP, start_id=len(crf) + 1) if sap_path else []
+    )
     return crf + sap

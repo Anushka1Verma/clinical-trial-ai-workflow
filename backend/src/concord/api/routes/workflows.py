@@ -65,7 +65,8 @@ def list_workflows(db: DB, status: WorkflowStatus | None = None) -> list[Workflo
 
 @router.post("/workflows", response_model=WorkflowOut, status_code=status.HTTP_201_CREATED)
 def create_workflow(body: WorkflowCreate, db: DB, user: CurrentUser) -> WorkflowOut:
-    """Create a workflow (stage: files). Upload the four files next."""
+    """Create a workflow (stage: files). Upload the protocol and lab feed next; the CRF
+    and SAP templates are optional."""
     wf = Workflow(**body.model_dump(), owner_id=user.id)
     db.add(wf)
     db.flush()
@@ -93,7 +94,7 @@ def get_workflow(workflow_id: int, db: DB) -> WorkflowOut:
     status_code=status.HTTP_202_ACCEPTED,
 )
 def start_phase1(workflow_id: int, db: DB, user: CurrentUser) -> WorkflowOut:
-    """Start Phase 1 once all four files are uploaded. The work runs in the worker.
+    """Start Phase 1 once the protocol and lab feed are uploaded. The work runs in the worker.
 
     422 when files are missing; 409 when it has already started.
     """
@@ -111,9 +112,10 @@ def start_phase1(workflow_id: int, db: DB, user: CurrentUser) -> WorkflowOut:
 def rerun_phase1(workflow_id: int, db: DB, user: CurrentUser) -> WorkflowOut:
     """Run Phase 1 again, e.g. after uploading a corrected protocol or lab feed.
 
-    Open tickets are superseded. If the templates are unchanged, the confirmed field
-    spec is reused and the run goes straight to extraction. 409 while something runs
-    or once Phase 2 has started.
+    Open tickets are superseded. If the protocol and templates are unchanged, the
+    confirmed field spec is reused and the run goes straight to extraction; if the
+    protocol changed, fields are found again and the confirmed ones carried over for
+    review. 409 while something runs or once Phase 2 has started.
     """
     wf = load_workflow(db, workflow_id)
     start_run(db, wf, actor_id=user.id, rerun=True)

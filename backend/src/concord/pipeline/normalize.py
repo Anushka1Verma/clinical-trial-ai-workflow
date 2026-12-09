@@ -80,6 +80,48 @@ def criterion_from_section(section: str, ai_says: str) -> str:
 
 
 _WORD = re.compile(r"[a-z0-9]+")
+_GENERIC = {"count", "level", "levels", "value", "values", "serum", "blood", "plasma", "total"}
+
+
+# Full lab test names -> their standard abbreviation, so both spellings compare equal.
+_ABBREVIATIONS = [
+    (
+        re.compile(r"h(?:a)?emoglobin a1c|glycated h(?:a)?emoglobin|glycosylated h(?:a)?emoglobin"),
+        "hba1c",
+    ),
+    (re.compile(r"absolute neutrophil(?: count)?"), "anc"),
+    (re.compile(r"absolute lymphocyte(?: count)?"), "alc"),
+    (re.compile(r"white blood cell(?: count)?|leukocyte(?: count)?"), "wbc"),
+    (re.compile(r"estimated glomerular filtration rate"), "egfr"),
+    (re.compile(r"alanine aminotransferase"), "alt"),
+    (re.compile(r"aspartate aminotransferase"), "ast"),
+    (re.compile(r"creatinine clearance"), "crcl"),
+    (re.compile(r"haemoglobin"), "hemoglobin"),
+    # Keep the cell type next to its count abbreviation, so "Lymphocytes" still
+    # matches "ALC" and "Neutrophils" matches "ANC".
+    (re.compile(r"\banc\b"), "anc neutrophil"),
+    (re.compile(r"\balc\b"), "alc lymphocyte"),
+]
+
+
+def lab_test_words(text: str) -> set[str]:
+    """The words that name a lab test, compared loosely.
+
+    Lowercase, standard abbreviations used ("Hemoglobin A1c" -> "hba1c", "absolute
+    neutrophil count" -> "anc"), plural "s" removed, and generic words dropped, so
+    "Platelets", "Platelet count" and "platelet" all give {"platelet"}, and
+    "ANC" and "absolute neutrophil count" both give {"anc", "neutrophil"}.
+    """
+    text = text.lower()
+    for pattern, abbreviation in _ABBREVIATIONS:
+        text = pattern.sub(abbreviation, text)
+    words = set()
+    for w in _WORD.findall(text):
+        if len(w) > 3 and w.endswith("s"):
+            w = w[:-1]
+        if w not in _GENERIC:
+            words.add(w)
+    return words
 
 
 def field_mismatch(rule: Rule, spec: FieldSpec) -> str:
@@ -87,8 +129,9 @@ def field_mismatch(rule: Rule, spec: FieldSpec) -> str:
 
     Two checks:
       - the rule's lab test must be named by the field: every word of the rule's
-        parameter appears in the field's key, label, parameter or search terms
-        ("Absolute lymphocyte count" does not fit an ANC field);
+        parameter appears in the field's key, label, parameter or search terms,
+        compared with lab_test_words ("Platelets" fits a "Platelet count" field;
+        "Absolute lymphocyte count" does not fit an ANC field);
       - when the field has a timepoint, the rule's timepoint must be the same
         (an on-treatment ALC rule does not fit a screening field).
 
@@ -99,14 +142,10 @@ def field_mismatch(rule: Rule, spec: FieldSpec) -> str:
     Returns:
         A note for the reviewer, or "".
     """
-    field_words = set(
-        _WORD.findall(
-            " ".join(
-                [spec.key.replace("_", " "), spec.label, spec.parameter, *spec.search_terms]
-            ).lower()
-        )
+    field_words = lab_test_words(
+        " ".join([spec.key.replace("_", " "), spec.label, spec.parameter, *spec.search_terms])
     )
-    rule_words = set(_WORD.findall(rule.parameter.lower()))
+    rule_words = lab_test_words(rule.parameter)
     if rule_words and not rule_words <= field_words:
         return f"Different test: '{rule.parameter}' is not the field's '{spec.parameter}'."
     want = spec.timepoint.strip().lower().replace(" ", "_")

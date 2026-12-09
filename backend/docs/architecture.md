@@ -44,8 +44,8 @@ All of them are defined in [`src/concord/contracts.py`](../src/concord/contracts
 
 | Job type | Enqueued by | Does | Then |
 |---|---|---|---|
-| `phase1.build_field_spec` | `POST /workflows/{id}/start` or `/rerun` | reuses a confirmed field spec for the same templates, or reads the .docx templates and has the LLM draft one | straight to extraction (reused), or *field spec / needs review* |
-| `phase1.extract` | confirming the field spec (or a reused one) | protocol PDF → Docling JSON → passages → LLM rules per field, each verified; lab feed CSV → rules | enqueues `phase1.check_consistency` |
+| `phase1.build_field_spec` | `POST /workflows/{id}/start` or `/rerun` | reuses a confirmed field spec for the same protocol and templates; otherwise parses the protocol (Docling, once per PDF), has the LLM list the protocol's lab-rule fields, and, if CRF/SAP templates were uploaded, matches their fields in and adds the ones the protocol lacks | straight to extraction (reused), or *field spec / needs review* |
+| `phase1.extract` | confirming the field spec (or a reused one) | the protocol's saved passages → LLM rules per field, each verified; lab feed CSV → rules | enqueues `phase1.check_consistency` |
 | `phase1.check_consistency` | the extract job | compares rules field by field; equal → validated field, otherwise a ticket | *needs review*, or writes the validated dataset → *CRF generation* |
 
 A job is a row: `type`, `payload` (JSON, validated by a Pydantic model), `status`
@@ -96,11 +96,14 @@ validated dataset is written then, and Phase 2 adds a job that picks it up.
 Phase 1 in detail (what each step does, and where AI is used): [phase1.md](phase1.md).
 
 1. `POST /workflows` → `files / draft`.
-2. `PUT /workflows/{id}/files/{kind}` ×4 → each file is checked on upload (readable .docx,
-   real PDF, lab feed CSV valid line by line).
+2. `PUT /workflows/{id}/files/{kind}` for the protocol and the lab feed, and optionally the
+   CRF and/or SAP template → each file is checked on upload (real PDF, lab feed CSV valid
+   line by line, readable .docx).
 3. `POST /workflows/{id}/start` → run 1, `field_spec / running`.
-4. Worker: field spec. A confirmed spec for identical templates is reused; otherwise the LLM
-   drafts one → `field_spec / needs_review`. Notification: "needs your review".
+4. Worker: field spec. A confirmed spec for the identical protocol and templates is reused;
+   otherwise the protocol is parsed, the LLM lists its lab-rule fields, and any templates
+   are matched in → `field_spec / needs_review`. Each field says where it was found
+   (`found_in`: protocol, template or both). Notification: "needs your review".
 5. Reviewer: `GET/PUT /workflows/{id}/field-spec`, then `POST …/field-spec/confirm`
    → `extraction / running`.
 6. Worker: extraction → `consistency_check / running` → consistency check:
@@ -109,7 +112,9 @@ Phase 1 in detail (what each step does, and where AI is used): [phase1.md](phase
 7. Reviewer: `POST /tickets/{id}/resolve` (`use_protocol | use_lab_feed | correct | bypass`,
    reason required). The last one closed writes the dataset → `crf_generation / waiting`.
    Or fix a source file: `PUT …/files/protocol` then `POST …/rerun` (open tickets are
-   superseded; the confirmed field spec is reused when the templates are unchanged).
+   superseded; the confirmed field spec is reused when the protocol and templates are
+   unchanged; after a new protocol version the fields are found again and the confirmed
+   ones carried over, and the spec goes back to review).
 
 ## HTTP API (v1)
 
@@ -121,12 +126,12 @@ Interactive docs at `http://localhost:8000/docs` when the API is running.
 | GET | `/api/v1/me` | current user |
 | GET / POST | `/api/v1/workflows` | list (filter `?status=`) / create |
 | GET | `/api/v1/workflows/{id}` | one workflow: files, missing files, run, open tickets, `can_rerun` |
-| PUT | `/api/v1/workflows/{id}/files/{kind}` | upload or replace `crf_template`, `sap_template`, `protocol`, `lab_feed` |
+| PUT | `/api/v1/workflows/{id}/files/{kind}` | upload or replace `protocol`, `lab_feed`, and the optional `crf_template`, `sap_template` |
 | GET | `/api/v1/workflows/{id}/files` | uploaded files |
 | GET | `/api/v1/files/{file_id}/download` | download a source file |
-| POST | `/api/v1/workflows/{id}/start` | start Phase 1 (needs all four files) |
+| POST | `/api/v1/workflows/{id}/start` | start Phase 1 (needs the protocol and lab feed; templates optional) |
 | POST | `/api/v1/workflows/{id}/rerun` | run Phase 1 again after replacing a file |
-| GET | `/api/v1/workflows/{id}/field-spec` | the field spec and whether it is confirmed |
+| GET | `/api/v1/workflows/{id}/field-spec` | the field spec (each field with `found_in`, protocol and template locations) and whether it is confirmed |
 | PUT | `/api/v1/workflows/{id}/field-spec` | edit the draft (replace the whole list) |
 | POST | `/api/v1/workflows/{id}/field-spec/confirm` | confirm it; extraction starts |
 | GET | `/api/v1/workflows/{id}/extracted` | raw rules from both sources, with evidence (`?run=`) |
@@ -136,7 +141,7 @@ Interactive docs at `http://localhost:8000/docs` when the API is running.
 | GET | `/api/v1/workflows/{id}/fields` | validated fields so far |
 | GET | `/api/v1/workflows/{id}/dataset` | the validated dataset (Phase 1 output) |
 | GET | `/api/v1/workflows/{id}/dataset/preview` | the dataset as it stands, pending fields included |
-| GET | `/api/v1/workflows/{id}/artifacts` | produced files (protocol JSON, datasets) |
+| GET | `/api/v1/workflows/{id}/artifacts` | produced files (protocol JSON and passages, datasets) |
 | GET | `/api/v1/artifacts/{id}/download` | download a produced file |
 | GET | `/api/v1/lab-feed/template.csv` | blank lab feed CSV with examples |
 | GET | `/api/v1/workflows/{id}/lab-feed-template.csv` | lab feed CSV pre-filled with this spec's keys |

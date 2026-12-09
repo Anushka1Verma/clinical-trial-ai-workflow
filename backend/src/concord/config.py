@@ -50,6 +50,7 @@ class Settings(BaseSettings):
 
     # ------------------------------------------------------------ Phase 1 tuning
     spec_batch_size: int = 60  # template items sent to the LLM per call
+    discovery_batch_chars: int = 9000  # protocol text per field-discovery LLM call
     passage_max_chars: int = 2000  # protocol passages are merged up to this size
     extract_top_k: int = 5  # passages given to the LLM per field
     # Protocol sections never searched for rules (case-insensitive substrings of the

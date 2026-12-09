@@ -35,12 +35,13 @@ Modules, in pipeline order:
 
 ## `concord/pipeline/templates.py`
 
-Read the CRF and SAP .docx templates into numbered items the LLM can look at.
+Read the optional CRF and SAP .docx templates into numbered items the LLM can look at.
 
 No AI here: this walks the Word document in reading order and turns every
 paragraph and every table row into a `TemplateItem` that remembers where it
 came from (template, heading, table/row). The field spec builder then sends
-these items to the LLM and asks which of them are lab-rule fields.
+these items to the LLM and asks which of them ask for a lab rule; those are matched
+against the fields found in the protocol (field_spec.combine).
 
 ### class `TemplateError`(ValueError)
 
@@ -126,29 +127,42 @@ Raises:
 ### `read_templates`
 
 ```python
-read_templates(crf_path: Path, sap_path: Path) -> list[TemplateItem]
+read_templates(crf_path: Path | None, sap_path: Path | None) -> list[TemplateItem]
 ```
 
-Read both templates into one numbered list (CRF first, then SAP).
+Read the templates that were given into one numbered list (CRF first, then SAP).
 
 Args:
-    crf_path: The CRF template (.docx).
-    sap_path: The SAP template (.docx).
+    crf_path: The CRF template (.docx), or None when there is none.
+    sap_path: The SAP template (.docx), or None when there is none.
 
 Returns:
-    All items; ids run on from the CRF into the SAP.
+    All items; ids run on from the CRF into the SAP. Empty when neither is given.
 
 ## `concord/pipeline/field_spec.py`
 
-Build the field spec: which lab-rule fields the CRF and SAP templates need.
+Build the field spec: the lab-rule fields the CRF and SAP will carry.
 
-Flow:
-    template items (templates.py)  --batches-->  LLM  -->  draft fields
-    draft fields  --merge by key, drop ones not tied to a real item-->  FieldSpec list
+The PROTOCOL defines the fields. The CRF and SAP templates are optional; when given,
+they are an add-on and a guard:
 
-A person then reviews and confirms the list (API: /field-spec). A confirmed spec
-is reused for every later run and for other workflows with the same templates,
-identified by `template_fingerprint`.
+    protocol passages  --discovery.py (LLM + checks)-->  protocol fields   (always)
+    template items     --LLM + checks-->                 template fields   (optional)
+    combine():
+      - a protocol field a template also asks for  -> found_in "both" (template key kept,
+        so the form's own field name is used)
+      - a protocol field no template asks for      -> found_in "protocol" (added to the
+        CRF/SAP: the protocol requires it)
+      - a template field the protocol does not state -> found_in "template" (kept, so the
+        CRF/SAP still carry it; extraction then finds no protocol rule and opens a
+        "missing in protocol" ticket, which a person must decide)
+      - on a re-run with a changed protocol, the previously confirmed fields are carried
+        over (their keys, labels and descriptions win) so the reviewer only checks
+        what is new; a confirmed field the new protocol no longer states is kept too.
+
+A person then reviews and confirms the list (API: /field-spec). A confirmed spec is
+reused for every later run and for other workflows with the identical protocol and
+templates, identified by `spec_fingerprint`.
 
 ### class `DraftField`(BaseModel)
 
@@ -174,20 +188,21 @@ Fields / values:
 
 - `fields: list[DraftField]`
 
-### `template_fingerprint`
+### `spec_fingerprint`
 
 ```python
-template_fingerprint(crf_sha256: str, sap_sha256: str) -> str
+spec_fingerprint(protocol_sha256: str, crf_sha256: str='', sap_sha256: str='') -> str
 ```
 
-Identify a CRF + SAP template pair by their file hashes.
+Identify the inputs a field spec was built from: the protocol and any templates.
 
-Two workflows with the same fingerprint used byte-identical templates, so a field
-spec confirmed for one can be reused by the other.
+Two workflows with the same fingerprint used byte-identical files, so a field spec
+confirmed for one can be reused by the other. A missing template counts as "".
 
 Args:
-    crf_sha256: SHA-256 of the CRF template file.
-    sap_sha256: SHA-256 of the SAP template file.
+    protocol_sha256: SHA-256 of the protocol PDF.
+    crf_sha256: SHA-256 of the CRF template, or "" when none was uploaded.
+    sap_sha256: SHA-256 of the SAP template, or "" when none was uploaded.
 
 Returns:
     A 64-character hex digest.
@@ -234,13 +249,13 @@ Args:
 Returns:
     FieldSpec objects in the order their keys first appeared.
 
-### `build_field_spec`
+### `template_fields`
 
 ```python
-build_field_spec(items: list[TemplateItem], llm: LLM, batch_size: int=60) -> list[FieldSpec]
+template_fields(items: list[TemplateItem], llm: LLM, batch_size: int=60) -> list[FieldSpec]
 ```
 
-Ask the LLM which template items are lab-rule fields, and return the field spec.
+Ask the LLM which template items ask for a lab rule (the optional add-on).
 
 Args:
     items: All items from both templates (templates.read_templates).
@@ -248,10 +263,90 @@ Args:
     batch_size: Items per LLM call; long templates take several calls.
 
 Returns:
-    The draft field spec, ready for a person to review and confirm.
+    The fields the templates ask for (found_in "template"; combine() decides which
+    of them the protocol also states).
 
 Raises:
     LLMError: The LLM could not be reached or kept returning invalid JSON.
+
+### `_test_words` (internal)
+
+```python
+_test_words(f: FieldSpec) -> set[str]
+```
+
+The words naming the field's lab test (its parameter, else its label).
+
+### `_all_words` (internal)
+
+```python
+_all_words(f: FieldSpec) -> set[str]
+```
+
+Every word that describes the field.
+
+### `_timepoint` (internal)
+
+```python
+_timepoint(f: FieldSpec) -> str
+```
+
+_(no docstring)_
+
+### `same_field`
+
+```python
+same_field(a: FieldSpec, b: FieldSpec) -> int
+```
+
+How strongly two fields from different sources are the same field (0 = not).
+
+Same field when one's lab test words all appear among the other's words
+("Platelet count" and a template row "Platelets (x10^9/L)") and the timepoints
+agree (an empty timepoint agrees with any; "screening" and "any" do not, since an
+eligibility limit and an on-treatment rule are different fields).
+
+Returns:
+    The number of shared test words (higher = better match), or 0.
+
+### `_pair` (internal)
+
+```python
+_pair(left: list[FieldSpec], right: list[FieldSpec]) -> dict[int, int]
+```
+
+Pair each right field with at most one left field, best matches first.
+
+Returns:
+    {index in right: index in left}.
+
+### `_unique_keys` (internal)
+
+```python
+_unique_keys(specs: list[FieldSpec]) -> list[FieldSpec]
+```
+
+Give every field a different key (adds _2, _3 when two fields share one).
+
+### `combine`
+
+```python
+combine(protocol: list[FieldSpec], templates: list[FieldSpec] | None=None, previous: list[FieldSpec] | None=None) -> tuple[list[FieldSpec], int]
+```
+
+Make the field spec: the protocol's fields, checked and extended by the templates.
+
+Args:
+    protocol: Fields found in the protocol (discovery.discover_fields).
+    templates: Fields the CRF/SAP templates ask for, or None when no template was
+        uploaded (then the spec is exactly the protocol's fields).
+    previous: The last confirmed spec of this workflow (a re-run after the protocol
+        changed), or None.
+
+Returns:
+    (the fields in order: protocol fields first, then template-only ones, then
+    confirmed fields the new protocol no longer states; how many were carried over
+    from `previous`).
 
 ## `concord/pipeline/spec_store.py`
 
@@ -296,11 +391,11 @@ Raises:
 find_confirmed(session: Session, fingerprint: str, exclude_id: int) -> Workflow | None
 ```
 
-Another workflow whose spec for the same templates was confirmed by a person.
+Another workflow whose spec for the same inputs was confirmed by a person.
 
 Args:
     session: Open session.
-    fingerprint: template_fingerprint of the CRF + SAP pair.
+    fingerprint: field_spec.spec_fingerprint of the protocol (+ templates, if any).
     exclude_id: The asking workflow (not a candidate for itself).
 
 Returns:
@@ -1047,7 +1142,8 @@ Returns:
 
 Phase 1 job handlers. Each runs inside one database transaction in the worker.
 
-    phase1.build_field_spec  -> FIELD_SPEC needs_review (a person confirms)
+    phase1.build_field_spec  -> protocol parsed; fields found in it (+ optional templates)
+                                -> FIELD_SPEC needs_review (a person confirms)
                                 or straight to EXTRACTION when a confirmed spec exists
     phase1.extract           -> protocol rules + lab feed rules stored, then CONSISTENCY_CHECK
     phase1.check_consistency -> tickets (needs_review), or the validated dataset
@@ -1080,24 +1176,63 @@ _path(wf: Workflow, kind: FileKind)
 
 Local path of one of the workflow's uploaded files.
 
+### `protocol_passages`
+
+```python
+protocol_passages(session: Session, wf: Workflow) -> list[Passage]
+```
+
+The protocol's passages: parsed once per protocol file, then reused.
+
+Docling takes minutes on a long protocol, and both the field spec and the
+extraction need the passages, so the first stage that needs them parses the PDF
+and saves two artifacts: the structured JSON (for the audit trail) and the passages
+(tagged with the PDF's SHA-256). Later stages and re-runs with the same PDF read the
+saved passages; a new protocol upload is parsed again.
+
+Args:
+    session: Open session (caller commits).
+    wf: The workflow.
+
+Returns:
+    The passages in reading order.
+
+### `_template_paths` (internal)
+
+```python
+_template_paths(wf: Workflow)
+```
+
+Local paths of the CRF and SAP templates; None for one that was not uploaded.
+
 ### `handle_build_field_spec`
 
 ```python
 handle_build_field_spec(session: Session, payload: WorkflowJob) -> None
 ```
 
-Get a field spec for the workflow's templates: reuse a confirmed one, or draft one.
+Get the field spec: reuse a confirmed one, or find the fields in the protocol.
 
 Order of preference:
-  1. This workflow's own confirmed spec, if the templates have not changed
-     (a re-run after a protocol fix) -> straight to extraction.
-  2. A spec confirmed by another workflow with byte-identical templates
-     -> copied, counted as confirmed, straight to extraction.
-  3. Otherwise read the templates and let the LLM draft one -> a person reviews it.
+  1. This workflow's own confirmed spec, if the protocol and templates have not
+     changed (a re-run after a lab feed fix) -> straight to extraction.
+  2. A spec confirmed by another workflow with the identical protocol and
+     templates -> copied, counted as confirmed, straight to extraction.
+  3. Otherwise find the fields in the protocol (discovery.py); if CRF/SAP templates
+     were uploaded, match their fields in and add the ones the protocol lacks; on a
+     re-run, carry over the previously confirmed fields -> a person reviews it.
 
 Args:
     session: Open session; committed by the worker on success.
     payload: Which workflow.
+
+### `_draft_detail` (internal)
+
+```python
+_draft_detail(specs: list, template_only: int, carried: int, *, has_templates: bool) -> str
+```
+
+The activity line shown when a drafted field spec waits for review.
 
 ### `handle_extract`
 
@@ -1109,7 +1244,7 @@ Protocol PDF -> JSON -> rules per field (LLM, verified); lab feed CSV -> rules.
 
 Steps:
   1. Read the lab feed (deterministic; it was validated at upload).
-  2. Convert the protocol with Docling; save the JSON as an artifact.
+  2. Get the protocol's passages (Docling ran in the field spec step; reused).
   3. Index its passages; for each field, search + LLM extraction + verification.
   4. Store every rule (this run's earlier attempt, if any, is replaced).
   5. Move to the consistency check.
@@ -1278,7 +1413,9 @@ Starting Phase 1, and running it again after a source file was replaced.
 missing_files(wf: Workflow) -> list[FileKind]
 ```
 
-The source file kinds not uploaded yet.
+The required source files not uploaded yet (the protocol and the lab feed).
+
+The CRF and SAP templates are optional, so they are never "missing".
 
 ### `supersede_open_tickets`
 
@@ -1296,6 +1433,14 @@ Args:
 Returns:
     The ids of the tickets superseded.
 
+### `_start_detail` (internal)
+
+```python
+_start_detail(wf: Workflow) -> str
+```
+
+The first run's activity line, saying which optional templates were given.
+
 ### `start_run`
 
 ```python
@@ -1304,8 +1449,10 @@ start_run(session: Session, wf: Workflow, *, actor_id: int, rerun: bool) -> None
 
 Start Phase 1 (first time or again): new run number, then build the field spec.
 
-The field spec job reuses the confirmed spec when the templates have not changed,
-so a re-run after a protocol or lab feed change goes straight to extraction.
+The field spec job reuses the confirmed spec when the protocol and templates have not
+changed (e.g. only the lab feed was fixed), so the re-run goes straight to extraction.
+When the protocol changed, the fields are found again and the previously confirmed
+ones are carried over, so the reviewer only checks what is new.
 
 Args:
     session: Open session (caller commits).
@@ -1595,6 +1742,7 @@ Files the pipeline produces (as opposed to files people upload).
 Fields / values:
 
 - `PROTOCOL_JSON = 'protocol_json'`
+- `PROTOCOL_PASSAGES = 'protocol_passages'`
 - `VALIDATED_DATASET = 'validated_dataset'`
 
 ### class `Comparator`(StrEnum)
@@ -1653,7 +1801,7 @@ Fields / values:
 
 ### class `TemplateSource`(StrEnum)
 
-_(no docstring)_
+Which template asks for a field.
 
 Fields / values:
 
@@ -1661,10 +1809,22 @@ Fields / values:
 - `SAP = 'sap'`
 - `BOTH = 'both'`
 
+### class `FieldOrigin`(StrEnum)
+
+Where a field of the spec was found.
+
+Fields / values:
+
+- `PROTOCOL = 'protocol'`
+- `TEMPLATE = 'template'`
+- `BOTH = 'both'`
+
 ### class `FieldSpec`(BaseModel)
 
-One field the CRF/SAP templates need: a lab rule to be taken from the protocol.
+One field the CRF and SAP will carry: a lab rule, defined by the protocol.
 
+The protocol defines the fields. The optional CRF/SAP templates add fields the
+protocol does not state and mark which protocol fields they ask for.
 The `key` is the join key everywhere: the lab feed CSV's `field_key` column,
 extracted rules, tickets and the validated dataset.
 
@@ -1673,7 +1833,9 @@ Fields / values:
 - `key: str` = `Field(description='snake_case id, e.g. alt_hepatotoxicity_stop.')`
 - `label: str` = `Field(min_length=1, max_length=255)`
 - `description: str` = `''`
-- `source_template: TemplateSource` = `TemplateSource.CRF`
+- `found_in: FieldOrigin` = `Field(default=FieldOrigin.PROTOCOL, description='protocol, template or both.')`
+- `protocol_location: str` = `Field(default='', description='Where the protocol states it, e.g. "p. 31, 4.1 Inclusion".')`
+- `source_template: TemplateSource | None` = `Field(default=None, description='Which template asks for it; None when none does.')`
 - `template_location: str` = `Field(default='', description='Where in the template(s) it is.')`
 - `parameter: str` = `Field(default='', description='Lab test name, e.g. ALT.')`
 - `loinc_code: str | None` = `None`
@@ -1833,7 +1995,10 @@ _(no docstring)_
 Fields / values:
 
 - `fields: int`
-- `template_fingerprint: str`
+- `from_protocol: int`
+- `from_templates: int`
+- `carried_over: int` = `0`
+- `fingerprint: str`
 
 ### class `FieldSpecEdited`(BaseModel)
 
@@ -1850,7 +2015,7 @@ _(no docstring)_
 Fields / values:
 
 - `fields: int`
-- `template_fingerprint: str`
+- `fingerprint: str`
 - `reused_from_workflow_id: int | None` = `None`
 
 ### class `ExtractionCompleted`(BaseModel)
@@ -2016,7 +2181,9 @@ The uploaded file of a kind, or None if it has not been uploaded.
 
 ### class `SourceFile`(Base)
 
-One of the four uploaded inputs. Re-uploading a kind replaces the row.
+One uploaded input: protocol, lab feed, or an optional CRF/SAP template.
+
+Re-uploading a kind replaces the row.
 
 Fields / values:
 
@@ -2044,7 +2211,9 @@ Fields / values:
 - `key: Mapped[str]` = `mapped_column(String(128))`
 - `label: Mapped[str]` = `mapped_column(String(255))`
 - `description: Mapped[str]` = `mapped_column(Text, default='')`
-- `source_template: Mapped[TemplateSource]` = `mapped_column(enum_col(TemplateSource))`
+- `found_in: Mapped[FieldOrigin]` = `mapped_column(enum_col(FieldOrigin), default=FieldOrigin.PROTOCOL, server_default='protocol')`
+- `protocol_location: Mapped[str]` = `mapped_column(Text, default='', server_default='')`
+- `source_template: Mapped[TemplateSource | None]` = `mapped_column(enum_col(TemplateSource))`
 - `template_location: Mapped[str]` = `mapped_column(Text, default='')`
 - `parameter: Mapped[str]` = `mapped_column(String(128), default='')`
 - `loinc_code: Mapped[str | None]` = `mapped_column(String(32))`
@@ -2394,6 +2563,7 @@ Fields / values:
 - `llm_num_ctx: int` = `0`
 - `embed_model: str` = `''`
 - `spec_batch_size: int` = `60`
+- `discovery_batch_chars: int` = `9000`
 - `passage_max_chars: int` = `2000`
 - `extract_top_k: int` = `5`
 - `search_exclude_sections: list[str]` = `['summary of changes', 'protocol amendment', 'list of abbreviations']`
@@ -2433,7 +2603,8 @@ All workflows, most recently changed first (optionally only one status).
 create_workflow(body: WorkflowCreate, db: DB, user: CurrentUser) -> WorkflowOut
 ```
 
-Create a workflow (stage: files). Upload the four files next.
+Create a workflow (stage: files). Upload the protocol and lab feed next; the CRF
+and SAP templates are optional.
 
 ### `GET /api/v1/workflows/{workflow_id}`
 
@@ -2449,7 +2620,7 @@ One workflow with its files, missing files, open ticket count and re-run flag.
 start_phase1(workflow_id: int, db: DB, user: CurrentUser) -> WorkflowOut
 ```
 
-Start Phase 1 once all four files are uploaded. The work runs in the worker.
+Start Phase 1 once the protocol and lab feed are uploaded. The work runs in the worker.
 
 422 when files are missing; 409 when it has already started.
 
@@ -2461,9 +2632,10 @@ rerun_phase1(workflow_id: int, db: DB, user: CurrentUser) -> WorkflowOut
 
 Run Phase 1 again, e.g. after uploading a corrected protocol or lab feed.
 
-Open tickets are superseded. If the templates are unchanged, the confirmed field
-spec is reused and the run goes straight to extraction. 409 while something runs
-or once Phase 2 has started.
+Open tickets are superseded. If the protocol and templates are unchanged, the
+confirmed field spec is reused and the run goes straight to extraction; if the
+protocol changed, fields are found again and the confirmed ones carried over for
+review. 409 while something runs or once Phase 2 has started.
 
 ### `GET /api/v1/workflows/{workflow_id}/fields`
 
@@ -2525,7 +2697,7 @@ The workflow's audit trail, newest first.
 
 ## `concord/api/routes/files.py`
 
-Uploading and downloading the four source files.
+Uploading and downloading source files: protocol and lab feed; CRF/SAP templates optional.
 
 ### `validate_upload`
 
@@ -2536,7 +2708,7 @@ validate_upload(kind: FileKind, path: Path) -> None
 Check a stored upload can be read, so problems show up now and not in the worker.
 
 Args:
-    kind: Which of the four files it is.
+    kind: Which source file it is.
     path: Where it was saved.
 
 Raises:
@@ -2548,7 +2720,7 @@ Raises:
 upload_file(workflow_id: int, kind: FileKind, file: UploadFile, db: DB, user: CurrentUser) -> SourceFile
 ```
 
-Upload (or replace) one of the four source files.
+Upload (or replace) a source file (the CRF and SAP templates are optional).
 
 Allowed before Phase 1 starts, and afterwards whenever Phase 1 can be re-run
 (nothing running, Phase 2 not started). After replacing a file, call
@@ -2588,7 +2760,8 @@ The workflow's field spec with its confirmation state.
 get_field_spec(workflow_id: int, db: DB) -> FieldSpecView
 ```
 
-The fields Phase 1 will fill (drafted by the LLM from the templates).
+The fields Phase 1 will fill: found in the protocol by the LLM, plus any field
+only the optional CRF/SAP templates ask for.
 
 ### `PUT /api/v1/workflows/{workflow_id}/field-spec`
 
@@ -2606,8 +2779,8 @@ Replace the draft field spec (add, edit or remove fields) before confirming it.
 confirm_field_spec(workflow_id: int, db: DB, user: CurrentUser) -> FieldSpecView
 ```
 
-Confirm the field spec; extraction starts. It is reused for later runs and for
-other workflows with identical templates.
+Confirm the field spec; extraction starts. It is reused for re-runs and for other
+workflows with the identical protocol and templates.
 
 ### `GET /api/v1/lab-feed/template.csv`
 

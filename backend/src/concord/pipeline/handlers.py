@@ -1,6 +1,7 @@
 """Phase 1 job handlers. Each runs inside one database transaction in the worker.
 
-    phase1.build_field_spec  -> FIELD_SPEC needs_review (a person confirms)
+    phase1.build_field_spec  -> protocol parsed; fields found in it (+ optional templates)
+                                -> FIELD_SPEC needs_review (a person confirms)
                                 or straight to EXTRACTION when a confirmed spec exists
     phase1.extract           -> protocol rules + lab feed rules stored, then CONSISTENCY_CHECK
     phase1.check_consistency -> tickets (needs_review), or the validated dataset
@@ -14,6 +15,7 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any
 
 from pydantic import BaseModel
@@ -27,6 +29,7 @@ from concord.contracts import (
     ConsistencyCompleted,
     EventType,
     ExtractionCompleted,
+    FieldOrigin,
     FieldSpecConfirmed,
     FieldSpecDrafted,
     FieldStatus,
@@ -42,13 +45,14 @@ from concord.contracts import (
 )
 from concord.events import emit
 from concord.llm import get_llm
-from concord.models import ExtractedRule, Ticket, ValidatedField, Workflow, utcnow
+from concord.models import Artifact, ExtractedRule, Ticket, ValidatedField, Workflow, utcnow
 from concord.pipeline.consistency import Outcome, compare_field
 from concord.pipeline.dataset import complete_phase1, save_artifact
+from concord.pipeline.discovery import discover_fields
 from concord.pipeline.extraction import extract_protocol_rules
-from concord.pipeline.field_spec import build_field_spec, template_fingerprint
+from concord.pipeline.field_spec import combine, spec_fingerprint, template_fields
 from concord.pipeline.lab_feed import check_lab_feed
-from concord.pipeline.protocol import get_parser
+from concord.pipeline.protocol import Passage, get_parser
 from concord.pipeline.search import PassageIndex, searchable
 from concord.pipeline.spec_store import find_confirmed, load_spec, proceed_to_extraction, save_spec
 from concord.pipeline.stages import transition
@@ -84,18 +88,82 @@ def _path(wf: Workflow, kind: FileKind):  # noqa: ANN202 - returns pathlib.Path
     return get_storage().path(f.storage_key)
 
 
+# ---------------------------------------------------------------- the protocol, parsed once
+
+
+def protocol_passages(session: Session, wf: Workflow) -> list[Passage]:
+    """The protocol's passages: parsed once per protocol file, then reused.
+
+    Docling takes minutes on a long protocol, and both the field spec and the
+    extraction need the passages, so the first stage that needs them parses the PDF
+    and saves two artifacts: the structured JSON (for the audit trail) and the passages
+    (tagged with the PDF's SHA-256). Later stages and re-runs with the same PDF read the
+    saved passages; a new protocol upload is parsed again.
+
+    Args:
+        session: Open session (caller commits).
+        wf: The workflow.
+
+    Returns:
+        The passages in reading order.
+    """
+    pdf = wf.file(FileKind.PROTOCOL)
+    assert pdf is not None
+    saved = session.scalars(
+        select(Artifact)
+        .where(Artifact.workflow_id == wf.id, Artifact.kind == ArtifactKind.PROTOCOL_PASSAGES)
+        .order_by(Artifact.id.desc())
+    )
+    storage = get_storage()
+    for art in saved:
+        data = json.loads(storage.path(art.storage_key).read_text(encoding="utf-8"))
+        if data.get("protocol_sha256") == pdf.sha256:
+            return [Passage(**p) for p in data["passages"]]
+
+    parsed = get_parser().parse(_path(wf, FileKind.PROTOCOL))
+    save_artifact(
+        session,
+        wf,
+        ArtifactKind.PROTOCOL_JSON,
+        f"{wf.protocol_number}_protocol_run{wf.run_no}.json",
+        json.dumps(parsed.document, ensure_ascii=False).encode(),
+    )
+    save_artifact(
+        session,
+        wf,
+        ArtifactKind.PROTOCOL_PASSAGES,
+        f"{wf.protocol_number}_passages_run{wf.run_no}.json",
+        json.dumps(
+            {"protocol_sha256": pdf.sha256, "passages": [asdict(p) for p in parsed.passages]},
+            ensure_ascii=False,
+        ).encode(),
+    )
+    return parsed.passages
+
+
 # ---------------------------------------------------------------- 1. field spec
 
 
+def _template_paths(wf: Workflow):  # noqa: ANN202 - returns (Path | None, Path | None)
+    """Local paths of the CRF and SAP templates; None for one that was not uploaded."""
+    storage = get_storage()
+    return tuple(
+        storage.path(f.storage_key) if (f := wf.file(kind)) is not None else None
+        for kind in (FileKind.CRF_TEMPLATE, FileKind.SAP_TEMPLATE)
+    )
+
+
 def handle_build_field_spec(session: Session, payload: WorkflowJob) -> None:
-    """Get a field spec for the workflow's templates: reuse a confirmed one, or draft one.
+    """Get the field spec: reuse a confirmed one, or find the fields in the protocol.
 
     Order of preference:
-      1. This workflow's own confirmed spec, if the templates have not changed
-         (a re-run after a protocol fix) -> straight to extraction.
-      2. A spec confirmed by another workflow with byte-identical templates
-         -> copied, counted as confirmed, straight to extraction.
-      3. Otherwise read the templates and let the LLM draft one -> a person reviews it.
+      1. This workflow's own confirmed spec, if the protocol and templates have not
+         changed (a re-run after a lab feed fix) -> straight to extraction.
+      2. A spec confirmed by another workflow with the identical protocol and
+         templates -> copied, counted as confirmed, straight to extraction.
+      3. Otherwise find the fields in the protocol (discovery.py); if CRF/SAP templates
+         were uploaded, match their fields in and add the ones the protocol lacks; on a
+         re-run, carry over the previously confirmed fields -> a person reviews it.
 
     Args:
         session: Open session; committed by the worker on success.
@@ -104,21 +172,24 @@ def handle_build_field_spec(session: Session, payload: WorkflowJob) -> None:
     wf = _workflow_at(session, payload.workflow_id, Stage.FIELD_SPEC)
     if wf is None:
         return
+    protocol = wf.file(FileKind.PROTOCOL)
+    assert protocol is not None
     crf, sap = wf.file(FileKind.CRF_TEMPLATE), wf.file(FileKind.SAP_TEMPLATE)
-    assert crf is not None and sap is not None
-    fingerprint = template_fingerprint(crf.sha256, sap.sha256)
+    fingerprint = spec_fingerprint(
+        protocol.sha256, crf.sha256 if crf else "", sap.sha256 if sap else ""
+    )
 
-    # 1. Same templates as this workflow's confirmed spec.
+    # 1. Same protocol and templates as this workflow's confirmed spec.
     if wf.spec_fingerprint == fingerprint and wf.spec_confirmed_at and wf.fields:
         proceed_to_extraction(
             session,
             wf,
-            detail=f"Templates unchanged; reusing the confirmed field spec "
+            detail=f"Protocol and templates unchanged; reusing the confirmed field spec "
             f"({len(wf.fields)} fields).",
         )
         return
 
-    # 2. Another workflow already confirmed a spec for these exact templates.
+    # 2. Another workflow already confirmed a spec for these exact files.
     other = find_confirmed(session, fingerprint, exclude_id=wf.id)
     if other is not None:
         save_spec(session, wf, load_spec(other), origin="reused")
@@ -131,42 +202,68 @@ def handle_build_field_spec(session: Session, payload: WorkflowJob) -> None:
             EventType.FIELD_SPEC_CONFIRMED,
             workflow=wf,
             payload=FieldSpecConfirmed(
-                fields=len(wf.fields),
-                template_fingerprint=fingerprint,
-                reused_from_workflow_id=other.id,
+                fields=len(wf.fields), fingerprint=fingerprint, reused_from_workflow_id=other.id
             ),
         )
         proceed_to_extraction(
             session,
             wf,
-            detail=f"Same templates as {other.protocol_number} (workflow {other.id}); "
-            f"reusing its confirmed field spec ({len(wf.fields)} fields).",
+            detail=f"Same protocol and templates as {other.protocol_number} (workflow "
+            f"{other.id}); reusing its confirmed field spec ({len(wf.fields)} fields).",
         )
         return
 
-    # 3. Draft a new spec with the LLM; a person confirms it through the API.
+    # 3. Find the fields: the protocol defines them; templates (optional) add and guard.
     s = get_settings()
-    items = read_templates(_path(wf, FileKind.CRF_TEMPLATE), _path(wf, FileKind.SAP_TEMPLATE))
-    specs = build_field_spec(items, get_llm(), batch_size=s.spec_batch_size)
+    llm = get_llm()
+    passages = searchable(protocol_passages(session, wf), s.search_exclude_sections)
+    from_protocol = discover_fields(passages, llm, batch_chars=s.discovery_batch_chars)
+    crf_path, sap_path = _template_paths(wf)
+    from_templates = (
+        template_fields(read_templates(crf_path, sap_path), llm, batch_size=s.spec_batch_size)
+        if crf_path or sap_path
+        else None
+    )
+    previous = load_spec(wf) if wf.spec_confirmed_at else None
+    specs, carried = combine(from_protocol, from_templates, previous)
+
     save_spec(session, wf, specs, origin="llm")
     wf.spec_fingerprint = fingerprint
     wf.spec_confirmed_at = None
     wf.spec_confirmed_by = None
     wf.spec_reused_from = None
+    template_only = sum(f.found_in == FieldOrigin.TEMPLATE for f in specs)
     emit(
         session,
         EventType.FIELD_SPEC_DRAFTED,
         workflow=wf,
-        payload=FieldSpecDrafted(fields=len(specs), template_fingerprint=fingerprint),
-    )
-    detail = (
-        f"{len(specs)} lab-rule fields found in the templates. Review and confirm the field spec."
-        if specs
-        else "No lab-rule fields were found in the templates. Add them by hand, then confirm."
+        payload=FieldSpecDrafted(
+            fields=len(specs),
+            from_protocol=len(specs) - template_only,
+            from_templates=template_only,
+            carried_over=carried,
+            fingerprint=fingerprint,
+        ),
     )
     transition(
-        session, wf, stage=Stage.FIELD_SPEC, status=WorkflowStatus.NEEDS_REVIEW, detail=detail
+        session,
+        wf,
+        stage=Stage.FIELD_SPEC,
+        status=WorkflowStatus.NEEDS_REVIEW,
+        detail=_draft_detail(specs, template_only, carried, has_templates=bool(crf or sap)),
     )
+
+
+def _draft_detail(specs: list, template_only: int, carried: int, *, has_templates: bool) -> str:
+    """The activity line shown when a drafted field spec waits for review."""
+    if not specs:
+        return "No lab-rule fields were found in the protocol. Add them by hand, then confirm."
+    parts = [f"{len(specs) - template_only} lab-rule fields found in the protocol"]
+    if has_templates:
+        parts.append(f"{template_only} more asked for only by the templates")
+    if carried:
+        parts.append(f"{carried} carried over from the last confirmed spec")
+    return "; ".join(parts) + ". Review and confirm the field spec."
 
 
 # ---------------------------------------------------------------- 2. extraction
@@ -177,7 +274,7 @@ def handle_extract(session: Session, payload: WorkflowJob) -> None:
 
     Steps:
       1. Read the lab feed (deterministic; it was validated at upload).
-      2. Convert the protocol with Docling; save the JSON as an artifact.
+      2. Get the protocol's passages (Docling ran in the field spec step; reused).
       3. Index its passages; for each field, search + LLM extraction + verification.
       4. Store every rule (this run's earlier attempt, if any, is replaced).
       5. Move to the consistency check.
@@ -195,19 +292,13 @@ def handle_extract(session: Session, payload: WorkflowJob) -> None:
     # 1. Lab feed.
     lab = check_lab_feed(_path(wf, FileKind.LAB_FEED))
 
-    # 2. Protocol PDF -> structured JSON (kept for the audit trail) -> passages.
-    parsed = get_parser().parse(_path(wf, FileKind.PROTOCOL))
-    save_artifact(
-        session,
-        wf,
-        ArtifactKind.PROTOCOL_JSON,
-        f"{wf.protocol_number}_protocol_run{wf.run_no}.json",
-        json.dumps(parsed.document, ensure_ascii=False).encode(),
-    )
+    # 2. Protocol passages (parsed by the field spec step; parsed here only if it was
+    #    skipped, e.g. a reused spec after a new protocol upload).
+    all_passages = protocol_passages(session, wf)
 
     # 3. Find and extract each field's rules.
     llm = get_llm()
-    passages = searchable(parsed.passages, s.search_exclude_sections)
+    passages = searchable(all_passages, s.search_exclude_sections)
     index = PassageIndex(passages, llm if s.embed_model else None)
     found = extract_protocol_rules(specs, index, llm, top_k=s.extract_top_k)
 
@@ -250,7 +341,7 @@ def handle_extract(session: Session, payload: WorkflowJob) -> None:
         payload=ExtractionCompleted(
             run_no=wf.run_no,
             fields_requested=len(specs),
-            protocol_passages=len(parsed.passages),
+            protocol_passages=len(all_passages),
             protocol_rules=len(found) - unverified,
             protocol_rules_unverified=unverified,
             lab_rules=len(lab.rows),

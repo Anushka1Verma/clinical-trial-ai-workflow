@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Stage(StrEnum):
-    FILES = "files"  # collecting the four source files
-    FIELD_SPEC = "field_spec"  # building / confirming the list of fields from the templates
+    FILES = "files"  # collecting the source files (protocol + lab feed; templates optional)
+    FIELD_SPEC = "field_spec"  # building / confirming the field list from the protocol
     EXTRACTION = "extraction"  # protocol PDF -> JSON -> rules; lab feed CSV -> rules
     CONSISTENCY_CHECK = "consistency_check"  # compare rules, tickets, review
     CRF_GENERATION = "crf_generation"  # Phase 2 (not built yet)
@@ -45,16 +45,22 @@ class WorkflowStatus(StrEnum):
 
 
 class FileKind(StrEnum):
-    CRF_TEMPLATE = "crf_template"
-    SAP_TEMPLATE = "sap_template"
+    CRF_TEMPLATE = "crf_template"  # optional
+    SAP_TEMPLATE = "sap_template"  # optional
     PROTOCOL = "protocol"
     LAB_FEED = "lab_feed"
+
+
+# Phase 1 needs these two. The protocol defines the fields; the CRF and SAP templates are
+# an optional add-on that checks and extends the field list (see pipeline/field_spec.py).
+REQUIRED_FILES: tuple[FileKind, ...] = (FileKind.PROTOCOL, FileKind.LAB_FEED)
 
 
 class ArtifactKind(StrEnum):
     """Files the pipeline produces (as opposed to files people upload)."""
 
     PROTOCOL_JSON = "protocol_json"  # the protocol PDF converted to structured JSON
+    PROTOCOL_PASSAGES = "protocol_passages"  # its passages, reused by later stages and runs
     VALIDATED_DATASET = "validated_dataset"  # Phase 1's output
 
 
@@ -145,14 +151,26 @@ _KEY = re.compile(r"^[a-z][a-z0-9_]{1,127}$")
 
 
 class TemplateSource(StrEnum):
+    """Which template asks for a field."""
+
     CRF = "crf"
     SAP = "sap"
     BOTH = "both"
 
 
-class FieldSpec(BaseModel):
-    """One field the CRF/SAP templates need: a lab rule to be taken from the protocol.
+class FieldOrigin(StrEnum):
+    """Where a field of the spec was found."""
 
+    PROTOCOL = "protocol"  # the protocol states the rule (the normal case)
+    TEMPLATE = "template"  # only a CRF/SAP template asks for it (protective add-on)
+    BOTH = "both"  # found in the protocol and asked for by a template
+
+
+class FieldSpec(BaseModel):
+    """One field the CRF and SAP will carry: a lab rule, defined by the protocol.
+
+    The protocol defines the fields. The optional CRF/SAP templates add fields the
+    protocol does not state and mark which protocol fields they ask for.
     The `key` is the join key everywhere: the lab feed CSV's `field_key` column,
     extracted rules, tickets and the validated dataset.
     """
@@ -160,7 +178,15 @@ class FieldSpec(BaseModel):
     key: str = Field(description="snake_case id, e.g. alt_hepatotoxicity_stop.")
     label: str = Field(min_length=1, max_length=255)
     description: str = ""
-    source_template: TemplateSource = TemplateSource.CRF
+    found_in: FieldOrigin = Field(
+        default=FieldOrigin.PROTOCOL, description="protocol, template or both."
+    )
+    protocol_location: str = Field(
+        default="", description='Where the protocol states it, e.g. "p. 31, 4.1 Inclusion".'
+    )
+    source_template: TemplateSource | None = Field(
+        default=None, description="Which template asks for it; None when none does."
+    )
     template_location: str = Field(default="", description="Where in the template(s) it is.")
     parameter: str = Field(default="", description="Lab test name, e.g. ALT.")
     loinc_code: str | None = None
@@ -290,7 +316,10 @@ class RunStarted(BaseModel):
 
 class FieldSpecDrafted(BaseModel):
     fields: int
-    template_fingerprint: str
+    from_protocol: int  # fields the protocol defines
+    from_templates: int  # fields only a template asks for
+    carried_over: int = 0  # fields kept from the previous run's confirmed spec
+    fingerprint: str
 
 
 class FieldSpecEdited(BaseModel):
@@ -299,7 +328,7 @@ class FieldSpecEdited(BaseModel):
 
 class FieldSpecConfirmed(BaseModel):
     fields: int
-    template_fingerprint: str
+    fingerprint: str
     reused_from_workflow_id: int | None = None  # set when copied from another workflow
 
 

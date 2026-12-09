@@ -22,13 +22,14 @@ def _view(wf: Workflow) -> FieldSpecView:
         confirmed_at=wf.spec_confirmed_at,
         confirmed_by=wf.spec_confirmed_by,
         reused_from_workflow_id=wf.spec_reused_from,
-        template_fingerprint=wf.spec_fingerprint,
+        fingerprint=wf.spec_fingerprint,
     )
 
 
 @router.get("/workflows/{workflow_id}/field-spec", response_model=FieldSpecView)
 def get_field_spec(workflow_id: int, db: DB) -> FieldSpecView:
-    """The fields Phase 1 will fill (drafted by the LLM from the templates)."""
+    """The fields Phase 1 will fill: found in the protocol by the LLM, plus any field
+    only the optional CRF/SAP templates ask for."""
     return _view(load_workflow(db, workflow_id))
 
 
@@ -58,8 +59,8 @@ def update_field_spec(
 
 @router.post("/workflows/{workflow_id}/field-spec/confirm", response_model=FieldSpecView)
 def confirm_field_spec(workflow_id: int, db: DB, user: CurrentUser) -> FieldSpecView:
-    """Confirm the field spec; extraction starts. It is reused for later runs and for
-    other workflows with identical templates."""
+    """Confirm the field spec; extraction starts. It is reused for re-runs and for other
+    workflows with the identical protocol and templates."""
     wf = load_workflow(db, workflow_id)
     confirm_spec(db, wf, user.id)
     db.commit()

@@ -9,32 +9,41 @@ This guide follows the data through Phase 1 in the order it moves, from the uplo
 
 The function-by-function list is in [reference.md](reference.md). This document explains how those functions fit together.
 
-The example output comes from a real run on protocol **APD334-302** (etrasimod, ulcerative colitis). Its CRF template, SAP template and lab feed are synthetic; see [Real run](#real-run-apd334-302) at the end.
+The example output comes from a real run on protocol **APD334-302** (etrasimod, ulcerative colitis). Its lab feed and the optional CRF and SAP templates are synthetic; see [Real run](#real-run-apd334-302) at the end.
+
+**The one rule to remember: the protocol defines the fields.** The CRF and SAP must carry every lab rule the protocol states. The CRF and SAP templates are optional. When they are uploaded they are an add-on and a guard: they catch a field the AI missed in the protocol, and a field they ask for that the protocol does not state is still added and flagged for a person. When neither template is uploaded, the protocol alone defines the fields, and Phase 2 and 3 still generate the CRF and SAP from the validated dataset.
 
 ---
 
 ## The idea in one picture
 
 ```
-CRF template (.docx) ─┐
-SAP template (.docx) ─┴─► 1 Field spec ──► person confirms
-                                               │
-Protocol (.pdf) ──────────► 2 Parse ─► 3 Search ─► 4 Extract (AI) ─► 5 Verify (code)
-                                                                          │
-Lab feed (.csv) ──────────► 6 Read + validate ─────────────────────────┐  │
-                                                                        ▼  ▼
-                                                           7 Consistency check
-                                                             │              │
-                                                     all fields agree   differences
-                                                             │              ▼
-                                                             │        8 Tickets ─► person decides
-                                                             ▼              │
-                                                     9 Validated dataset ◄──┘
+Protocol (.pdf) ──► 1 Parse (Docling, once) ──► passages
+                                                   │
+                                                   ▼
+                               2 Field spec: the AI lists the protocol's lab rules (code checks them)
+CRF template (.docx) ┐ optional    ▲  + the AI lists what the templates ask for
+SAP template (.docx) ┴─────────────┘  combine: protocol fields + template matches + template-only fields
+                                                   │
+                                                   ▼
+                                             person confirms
+                                                   │
+                         3 Search ─► 4 Extract (AI) ─► 5 Verify (code)
+                                                              │
+Lab feed (.csv) ──────────► 6 Read + validate ─────────────┐  │
+                                                           ▼  ▼
+                                              7 Consistency check
+                                                │              │
+                                        all fields agree   differences
+                                                │              ▼
+                                                │        8 Tickets ─► person decides
+                                                ▼              │
+                                        9 Validated dataset ◄──┘
 ```
 
-**The AI is used in exactly two places:** step 1 drafts the field spec, and step 4 reads protocol passages. Everything else is ordinary code that gives the same answer every time. Every AI result is checked before it is used:
+**The AI is used in three places:** step 2 lists the protocol's fields (and, only when templates are uploaded, the fields the templates ask for), and step 4 reads protocol passages. Everything else is ordinary code that gives the same answer every time. Every AI result is checked before it is used:
 
-- **Step 1:** a person confirms the field spec.
+- **Step 2:** code drops any field that cites a passage or template item that doesn't exist, the protocol's own heading decides screening vs on-treatment, and a person confirms the field spec.
 - **Step 4:** code checks that every quote is really in the protocol (step 5), and the lab feed must agree with the result (step 7).
 
 ---
@@ -66,10 +75,10 @@ Lab feed (.csv) ──────────► 6 Read + validate ────
 **Files:** `api/routes/files.py`, `pipeline/runs.py`
 
 - `PUT /workflows/{id}/files/{kind}` stores a file. **Code** checks it on upload, so a bad file is rejected straight away rather than failing later:
-  - a template must open as a Word document
   - the protocol must start with `%PDF`
   - the lab feed must pass every row check (step 6)
-- `POST /workflows/{id}/start` calls `runs.start_run()`. It checks that all four files are there, raises the **run number** (`run_no`), and queues the first job.
+  - a template, if one is uploaded, must open as a Word document
+- `POST /workflows/{id}/start` calls `runs.start_run()`. It checks that the **protocol and lab feed** are there (`runs.missing_files`, using `contracts.REQUIRED_FILES`; the templates are optional and never "missing"), raises the **run number** (`run_no`), and queues the first job.
 
 **Re-runs.** After someone replaces a file (for example a corrected protocol), `POST /workflows/{id}/rerun`:
 1. marks the open tickets **superseded**
@@ -80,37 +89,9 @@ Nothing from run 1 is deleted.
 
 ---
 
-## Step 1: Field spec (AI drafts it, a person confirms it)
+## Step 1: Parse the protocol (PDF → JSON → passages)
 
-**Files:** `pipeline/templates.py`, `pipeline/field_spec.py`, `pipeline/spec_store.py`, handler `handle_build_field_spec`
-
-**In:** the CRF and SAP templates. **Out:** a list of fields. Each field is one lab rule the templates need, such as `alt_ast_eligibility`.
-
-1. **`templates.read_templates()`** (code) reads both `.docx` files into numbered **items**: one per paragraph and one per table row, in reading order.
-   - Each item records the heading path above it and where it sits, e.g. `[17] CRF > 3 Eligibility > 3.2 Chemistry > Table 3, row 3: ALT / AST | x ULN | ____ (columns: Test | Unit | Eligibility limit | Consequence)`.
-   - Table rows carry their column names, so a row such as `| ____ |` still makes sense on its own.
-   - `_blocks()` also looks inside Word content controls, which form templates often use.
-2. **`field_spec.build_field_spec()`** (**AI**) sends the items, 60 at a time, with a prompt asking for every place a lab rule is needed. For each field the AI returns:
-   - a key and a label
-   - the lab test
-   - the **item numbers** it came from
-   - search words
-3. **`field_spec._merge()`** (code) cleans up the AI's answer:
-   - drops any field whose item numbers don't exist, i.e. the AI made it up
-   - merges fields that share a key
-   - marks a field "both" when it appears in the CRF and the SAP
-   - writes each field's location **from the real items**, never from the AI's wording
-4. The workflow waits at `field_spec / needs_review`. A person reviews the spec, edits it if needed (`PUT /field-spec`), then confirms it (`POST /field-spec/confirm`).
-
-**Reuse.** The spec is tied to a **fingerprint** of the two template files (`template_fingerprint`, a SHA-256 hash of both). On a re-run with the same templates, or in another study with byte-identical templates, the confirmed spec is reused and the AI isn't called (`spec_store.find_confirmed`).
-
-**Why a person confirms it.** The field keys become the join key for everything after this step: the lab feed's `field_key` column, the tickets and the dataset. A wrong field here would carry through the whole run.
-
----
-
-## Step 2: Parse the protocol (PDF → JSON → passages)
-
-**File:** `pipeline/protocol.py`
+**Files:** `pipeline/protocol.py`, `handlers.protocol_passages`
 
 **In:** the protocol PDF. **Out:** the full document as JSON, kept as an audit artifact, plus **passages** cut from it.
 
@@ -118,7 +99,56 @@ Nothing from run 1 is deleted.
 - Docling's chunker produces one chunk per paragraph or table. Each chunk keeps its heading path and page numbers.
 - **`merge_chunks()`** joins small neighbouring chunks of the same section into passages of up to about 2,000 characters. This keeps a threshold sentence together with the action that follows it. Passages that are too long are split at sentence boundaries.
 
+**Parsed once.** `handlers.protocol_passages()` saves the passages as a second artifact (`protocol_passages`), tagged with the PDF's SHA-256. The field spec step and the extraction step both need them, and so does a re-run with the same PDF; they all read the saved copy. Only a new protocol upload is parsed again.
+
 **This run:** 135 pages became 317 passages in 261 s on the CPU. Superscripts come out flattened: `× 10⁹/L` becomes `× 10 9 /L`.
+
+---
+
+
+## Step 2: Field spec (the protocol defines it; templates add and guard)
+
+**Files:** `pipeline/discovery.py`, `pipeline/templates.py`, `pipeline/field_spec.py`, `pipeline/spec_store.py`, handler `handle_build_field_spec`
+
+**In:** the protocol's passages, plus the CRF and SAP templates if they were uploaded. **Out:** a list of fields. Each field is one lab rule the CRF and SAP must carry, such as `alt_ast_eligibility`, and records **where it was found** (`found_in`: `protocol`, `template` or `both`), with the protocol pages and the template rows.
+
+**2a. Find the fields in the protocol** (`discovery.discover_fields`; always runs)
+
+1. **`discovery.is_candidate()`** (code) keeps only passages that could state a lab rule: a comparison (`<`, `≥`, "greater than"), a number, and a lab term ("ULN", "platelet", "/µL"). In APD334-302 that is 14 of 266 searchable passages, so the AI reads about 23,000 characters instead of 135 pages. The Summary of Changes is already left out (`search.searchable`).
+2. **The AI** gets those passages in batches of about 9,000 characters (`discovery_batch_chars`) and lists every lab rule field: key, label, lab test, timepoint, search words, and the **passage numbers** that state it.
+3. **Code checks the answer:**
+   - a field citing no passage the AI was shown is dropped (it made it up);
+   - a field whose test is not a laboratory test is dropped (`discovery.is_lab_test`): `qwen3:8b` also listed heart rate, blood pressure, QTcF, FEV1, tuberculosis and hepatitis from the exclusion criteria, although the prompt says to skip them;
+   - the protocol's own heading decides the timepoint: a field stated under "Inclusion" or "Exclusion" is a **screening** field, whatever the AI said (`normalize.criterion_from_section`, the same check as in step 5);
+   - the same field found twice, e.g. in the synopsis and in section 4.1, is merged into one (`discovery.field_identity` / `same_identity`: same timepoint, and one test name's words contain the other's). Test names are compared loosely by `normalize.lab_test_words`: plurals and generic words ("count", "serum") are ignored and standard abbreviations count as the full name, so "Platelets" = "Platelet count", "Hemoglobin A1c" = "HbA1c", "absolute neutrophil count" = "ANC", but "Hemoglobin" ≠ "HbA1c";
+   - where the protocol states it is written from the real passages, e.g. `p. 5 (Synopsis); p. 31 (4.1 Inclusion Criteria)`, never from the AI's words.
+
+**2b. Read the templates** (only if a CRF or SAP template was uploaded)
+
+1. **`templates.read_templates()`** (code) reads the `.docx` files into numbered **items**: one per paragraph and one per table row, in reading order.
+   - Each item records the heading path above it and where it sits, e.g. `[17] CRF > 3 Eligibility > 3.2 Chemistry > Table 3, row 3: ALT / AST | x ULN | ____ (columns: Test | Unit | Eligibility limit | Consequence)`.
+   - Table rows carry their column names, so a row such as `| ____ |` still makes sense on its own.
+   - `_blocks()` also looks inside Word content controls, which form templates often use.
+2. **`field_spec.template_fields()`** (**AI**) sends the items, 60 at a time, asking where the templates ask for a lab rule. **`field_spec._merge()`** (code) drops fields whose item numbers don't exist, merges duplicates, and writes each field's template location from the real items.
+
+**2c. Combine** (`field_spec.combine`, code)
+
+| Case | Result | Why |
+|---|---|---|
+| The protocol states it and a template asks for it | one field, `found_in: both`, with the **template's key** | the form's own field name is used |
+| The protocol states it, no template asks for it | kept, `found_in: protocol` | the protocol requires it, so the CRF and SAP must carry it |
+| A template asks for it, the protocol does not state it | kept, `found_in: template` | the guard: the CRF and SAP still carry it, and step 7 opens a `missing_in_protocol` ticket so a person decides |
+| No templates uploaded | the protocol's fields, unchanged | the protocol alone defines the fields |
+
+Fields are matched by `field_spec.same_field()`: the lab test words of one must all appear among the other's words, and the timepoints must agree (a screening limit and an on-treatment rule for the same test are two fields). Several template rows can join one protocol field: the CRF row and the SAP row for the liver stopping rule become one field, with both template locations and source "both".
+
+4. The workflow waits at `field_spec / needs_review`. A person reviews the spec, edits it if needed (`PUT /field-spec`), then confirms it (`POST /field-spec/confirm`).
+
+**Reuse.** The spec is tied to a **fingerprint** of the input files (`field_spec.spec_fingerprint`: a SHA-256 hash of the protocol and of each template, or "" for one not uploaded). On a re-run with the same files (e.g. only the lab feed was fixed), or in another study with byte-identical files, the confirmed spec is reused and the AI isn't called (`spec_store.find_confirmed`).
+
+**A new protocol version.** When the protocol changes (an amendment), the fields are found again. `combine()` carries over the previously confirmed fields: a field that is still there keeps the reviewer's key, label and description; a confirmed field the new version no longer states is kept with the note "Not found in this protocol version", so its removal shows up as a ticket instead of disappearing silently. The spec goes back to the reviewer, who only checks what is new.
+
+**Why a person confirms it.** The field keys become the join key for everything after this step: the lab feed's `field_key` column, the tickets and the dataset. A wrong or missing field here would carry through the whole run.
 
 ---
 
@@ -258,13 +288,17 @@ python scripts\run_phase1.py --protocol C:\path\Prot_000.pdf --local --resolve-d
 
 `--resolve-demo` closes each ticket with a demo decision so the run reaches the dataset. Leave it off to stop at the open tickets.
 
+`--no-templates` uploads only the protocol and the lab feed, so the protocol alone defines the fields. Add `--out runs/apd334-302-protocol-only` to keep both reports.
+
+The run then replaces the AI's draft spec with the reviewed one in `samples/apd334-302/field_spec_reviewed.json` (what a person would confirm, keyed to the lab feed) and reports how many reviewed fields the draft had found. `--accept-draft` confirms the draft as it is instead.
+
 ---
 
 ## Real run: APD334-302
 
 **Inputs**
 - **Protocol:** the real `Prot_000.pdf`, 135 pages, Amendment 3.0.
-- **Synthetic files:** the CRF template, SAP template and lab feed (`samples/apd334-302/`, made by `scripts/make_samples.py`).
+- **Synthetic files:** the lab feed and the optional CRF and SAP templates (`samples/apd334-302/`, made by `scripts/make_samples.py`).
 - **Model:** `qwen3:8b`, running locally on the laptop GPU through Ollama.
 
 **Timing**
@@ -272,9 +306,23 @@ python scripts\run_phase1.py --protocol C:\path\Prot_000.pdf --local --resolve-d
 | Step | Time |
 |---|---|
 | Docling parse (once, then cached) | 261 s, 317 passages |
-| Field spec draft | 34–92 s, 1 AI call |
+| Field spec: protocol fields (+ template fields) | 165–180 s, 4 AI calls (+ 1 with templates) |
 | Extraction | about 110 s, 12 AI calls (about 9 s per field) |
 | Consistency check and dataset | under 1 s |
+
+**The field spec: protocol alone vs protocol + templates** (runs 4 and 5)
+
+| | Protocol only (`--no-templates`) | Protocol + CRF/SAP templates |
+|---|---|---|
+| Fields found in the protocol | 11 | 11 (6 also asked for by a template) |
+| Fields only a template asks for | – | 2: haemoglobin, creatinine clearance |
+| Reviewed fields the draft found | 10 of 12 | **12 of 12** |
+| Missed | haemoglobin (the AI skipped it), creatinine clearance (not in the protocol) | none |
+| Consistency check | 7 / 12 matched, 5 tickets | 7 / 12 matched, 5 tickets |
+
+This is the design working as intended. The protocol defines the fields; the templates are the guard. The AI missed the haemoglobin eligibility limit, and the CRF's haemoglobin row put it back. The CRF asks for creatinine clearance, which the protocol does not state (it uses eGFR), so that field is kept and becomes a `missing_in_protocol` ticket for a person. Reports: [run4_report.md](runs/apd334-302/run4_report.md) (with templates), [run5_protocol_only_report.md](runs/apd334-302/run5_protocol_only_report.md).
+
+Three problems the first attempt at this showed, now handled in code: the 8B model listed non-lab rules (heart rate, FEV1, hepatitis), listed eGFR twice under two spellings, and the CRF and SAP rows for the same liver rule became two fields.
 
 **The planted differences, and what the run found**
 
@@ -297,12 +345,20 @@ python scripts\run_phase1.py --protocol C:\path\Prot_000.pdf --local --resolve-d
 | 1 | 0 / 12 | 12 | AI asked to convert inclusion criteria, units and pairs itself |
 | 2 | 3 / 12 | 9 | code converts; AI still labels inclusion/exclusion |
 | 3 | 7 / 12 | 5 (3 planted + 2 real) | heading decides inclusion/exclusion; rules must fit their field |
+| 4 | 7 / 12 | 5 (3 planted + 2 real) | the protocol defines the fields; templates matched in |
+| 5 | 7 / 12 | 5 (3 planted + 2 real) | protocol only, no templates |
 
-The reports are in [docs/runs/apd334-302/](runs/apd334-302/): [run1_report.md](runs/apd334-302/run1_report.md), [run2_report.md](runs/apd334-302/run2_report.md), [run3_report.md](runs/apd334-302/run3_report.md) and the run-3 dataset [run3_validated_dataset.json](runs/apd334-302/run3_validated_dataset.json). (Running the script locally writes fresh copies to `runs/apd334-302/`, which git ignores.)
+The reports are in [docs/runs/apd334-302/](runs/apd334-302/): [run1_report.md](runs/apd334-302/run1_report.md), [run2_report.md](runs/apd334-302/run2_report.md), [run3_report.md](runs/apd334-302/run3_report.md), [run4_report.md](runs/apd334-302/run4_report.md), [run5_protocol_only_report.md](runs/apd334-302/run5_protocol_only_report.md) and the run-3 dataset [run3_validated_dataset.json](runs/apd334-302/run3_validated_dataset.json). (Running the script locally writes fresh copies to `runs/apd334-302/`, which git ignores.)
 
 ---
 
 ## Questions you will be asked
+
+**If the protocol defines the fields, why accept templates at all?**
+- The protocol is the source of truth: every lab rule it states becomes a field, whether or not a template asks for it.
+- A template is a **guard** against the AI missing a field: if the CRF asks for a test the AI didn't find in the protocol, the field is still added, and step 7 opens a `missing_in_protocol` ticket, so a person either finds the rule in the protocol or decides the form shouldn't have it.
+- It also gives the form's own field names (keys) and where each field sits in the CRF/SAP, which Phase 2 and 3 use for layout.
+- Without templates nothing breaks: the protocol alone defines the fields, and the CRF and SAP are generated from the validated dataset.
 
 **Why an LLM and not classic NLP?**
 - Classic NLP means regex, rule-based parsers and trained entity extractors like scispaCy or cTAKES.

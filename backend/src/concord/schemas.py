@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validat
 
 from concord.contracts import (
     ArtifactKind,
+    FieldOrigin,
     FieldSpec,
     FieldStatus,
     FileKind,
@@ -76,7 +77,9 @@ class FieldSpecOut(ORM):
     key: str
     label: str
     description: str
-    source_template: TemplateSource
+    found_in: FieldOrigin
+    protocol_location: str
+    source_template: TemplateSource | None
     template_location: str
     parameter: str
     loinc_code: str | None
@@ -92,7 +95,7 @@ class FieldSpecView(BaseModel):
     confirmed_at: datetime | None
     confirmed_by: int | None
     reused_from_workflow_id: int | None
-    template_fingerprint: str | None
+    fingerprint: str | None
 
 
 class FieldSpecUpdate(BaseModel):

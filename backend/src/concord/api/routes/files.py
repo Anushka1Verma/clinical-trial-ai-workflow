@@ -1,4 +1,4 @@
-"""Uploading and downloading the four source files."""
+"""Uploading and downloading source files: protocol and lab feed; CRF/SAP templates optional."""
 
 from pathlib import Path
 
@@ -31,7 +31,7 @@ def validate_upload(kind: FileKind, path: Path) -> None:
     """Check a stored upload can be read, so problems show up now and not in the worker.
 
     Args:
-        kind: Which of the four files it is.
+        kind: Which source file it is.
         path: Where it was saved.
 
     Raises:
@@ -60,7 +60,7 @@ def validate_upload(kind: FileKind, path: Path) -> None:
 def upload_file(
     workflow_id: int, kind: FileKind, file: UploadFile, db: DB, user: CurrentUser
 ) -> SourceFile:
-    """Upload (or replace) one of the four source files.
+    """Upload (or replace) a source file (the CRF and SAP templates are optional).
 
     Allowed before Phase 1 starts, and afterwards whenever Phase 1 can be re-run
     (nothing running, Phase 2 not started). After replacing a file, call

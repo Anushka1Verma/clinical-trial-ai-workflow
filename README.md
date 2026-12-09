@@ -37,4 +37,4 @@ The proof of concept uses study design specifications and synthetic data. See th
 
 ## Concord backend (Phase 1)
 
-[`backend/`](backend) holds the Concord backend: a FastAPI API and background worker. Phase 1 runs end to end: CRF/SAP templates, field spec, protocol PDF, verified rules, lab feed consistency check, tickets and review, and the validated dataset. Start with [backend/README.md](backend/README.md), then read [backend/docs/walkthrough.md](backend/docs/walkthrough.md).
+[`backend/`](backend) holds the Concord backend: a FastAPI API and background worker. Phase 1 runs end to end: the protocol PDF defines the lab-rule fields (optional CRF/SAP templates add and guard), then verified rules, lab feed consistency check, tickets and review, and the validated dataset. Start with [backend/README.md](backend/README.md), then read [backend/docs/walkthrough.md](backend/docs/walkthrough.md).

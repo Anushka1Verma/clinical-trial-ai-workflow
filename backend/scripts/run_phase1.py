@@ -5,8 +5,10 @@ FastAPI's TestClient) and the same worker code, with the real LLM and the real D
 parser. Each run uses a fresh database under --out, so nothing touches concord.db.
 
 Steps (the same as a person using the app):
-    1. create a workflow and upload CRF template, SAP template, protocol, lab feed
-    2. start Phase 1 -> the LLM drafts the field spec
+    1. create a workflow and upload the protocol and lab feed, plus the optional CRF and
+       SAP templates (left out with --no-templates)
+    2. start Phase 1 -> the protocol is parsed and the LLM finds its lab-rule fields;
+       the templates, if given, are matched in and add what the protocol lacks
     3. a reviewer edits and confirms the spec (here: replaced with the reviewed spec
        from the samples folder, unless --accept-draft)
     4. extraction (Docling + LLM + quote checks) and the consistency check run
@@ -55,6 +57,11 @@ def parse_args() -> argparse.Namespace:
         help="Use local Ollama (http://localhost:11434) instead of .env's LLM",
     )
     p.add_argument("--model", default="qwen3:8b", help="Model for --local")
+    p.add_argument(
+        "--no-templates",
+        action="store_true",
+        help="Upload no CRF/SAP template: the protocol alone defines the fields",
+    )
     p.add_argument(
         "--accept-draft",
         action="store_true",
@@ -188,7 +195,9 @@ def main() -> None:
     from concord import db, llm
     from concord.api.main import create_app
     from concord.config import get_settings
+    from concord.contracts import FieldSpec
     from concord.pipeline import protocol
+    from concord.pipeline.field_spec import same_field
     from concord.worker import run_until_idle
 
     get_settings.cache_clear()
@@ -232,39 +241,45 @@ def main() -> None:
             json={"protocol_number": "APD334-302", "title": "ELEVATE UC 12 (demo run)"},
         ).json()
         wf_id = wf["id"]
-        uploads = {
-            "crf_template": args.samples / "crf_template.docx",
-            "sap_template": args.samples / "sap_template.docx",
-            "protocol": args.protocol,
-            "lab_feed": args.samples / "lab_feed.csv",
-        }
+        uploads = {"protocol": args.protocol, "lab_feed": args.samples / "lab_feed.csv"}
+        if not args.no_templates:
+            uploads["crf_template"] = args.samples / "crf_template.docx"
+            uploads["sap_template"] = args.samples / "sap_template.docx"
         for kind, path in uploads.items():
             r = c.put(
                 f"{API}/workflows/{wf_id}/files/{kind}",
                 files={"file": (path.name, path.read_bytes())},
             )
             r.raise_for_status()
-        log(f"workflow {wf_id} created, 4 files uploaded")
+        log(f"workflow {wf_id} created; uploaded {', '.join(uploads)}")
 
         # 2. Field spec draft.
         c.post(f"{API}/workflows/{wf_id}/start").raise_for_status()
-        log("drafting field spec with the LLM ...")
+        log("parsing the protocol and finding its fields with the LLM ...")
         drain(c, wf_id)
         wf = c.get(f"{API}/workflows/{wf_id}").json()
         if wf["status"] == "failed":
             sys.exit(f"Field spec failed: {wf}")
         draft = c.get(f"{API}/workflows/{wf_id}/field-spec").json()["fields"]
         log(f"draft has {len(draft)} fields ({timed.calls} LLM calls, {timed.seconds:.0f}s)")
+        origins = ("protocol", "both", "template")
+        found = {o: sum(f["found_in"] == o for f in draft) for o in origins}
         report += [
             "",
-            "## 1. Field spec drafted by the LLM",
+            "## 1. Field spec drafted from the protocol"
+            + ("" if args.no_templates else " (templates matched in)"),
             "",
-            "| key | parameter | template | location |",
-            "|---|---|---|---|",
+            f"Templates uploaded: {'no' if args.no_templates else 'CRF and SAP'}. "
+            f"Fields: {found['protocol'] + found['both']} found in the protocol "
+            f"({found['both']} of them also asked for by a template), "
+            f"{found['template']} asked for only by a template.",
+            "",
+            "| key | test | timepoint | found in | protocol location | template location |",
+            "|---|---|---|---|---|---|",
         ]
         report += [
-            f"| `{f['key']}` | {f['parameter']} | {f['source_template']} | "
-            f"{f['template_location']} |"
+            f"| `{f['key']}` | {f['parameter']} | {f['timepoint']} | {f['found_in']} | "
+            f"{f['protocol_location']} | {f['template_location']} |"
             for f in draft
         ]
 
@@ -277,17 +292,20 @@ def main() -> None:
                 f"Reviewer replaced the draft with the reviewed spec "
                 f"({len(reviewed['fields'])} fields; see field_spec_reviewed.json).",
             ]
-            draft_params = {f["parameter"].lower() for f in draft}
+            drafted = [FieldSpec.model_validate(f) for f in draft]
             missed = [
-                f["key"] for f in reviewed["fields"] if f["parameter"].lower() not in draft_params
+                f["key"]
+                for f in reviewed["fields"]
+                if not any(same_field(FieldSpec.model_validate(f), d) for d in drafted)
             ]
             report.append(
-                f"Reviewed fields whose parameter the draft did not have: "
+                f"The draft found {len(reviewed['fields']) - len(missed)} of the "
+                f"{len(reviewed['fields'])} reviewed fields. Missing from the draft: "
                 f"{', '.join(missed) or 'none'}."
             )
         c.post(f"{API}/workflows/{wf_id}/field-spec/confirm").raise_for_status()
         calls_before = timed.calls
-        log("spec confirmed; parsing protocol and extracting rules ...")
+        log("spec confirmed; extracting rules (protocol already parsed) ...")
         drain(c, wf_id)
         wf = c.get(f"{API}/workflows/{wf_id}").json()
         log(

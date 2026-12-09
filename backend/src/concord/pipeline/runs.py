@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from concord import queue
 from concord.contracts import (
+    REQUIRED_FILES,
     EventType,
     FileKind,
     JobType,
@@ -22,9 +23,12 @@ from concord.pipeline.stages import can_rerun, transition
 
 
 def missing_files(wf: Workflow) -> list[FileKind]:
-    """The source file kinds not uploaded yet."""
+    """The required source files not uploaded yet (the protocol and the lab feed).
+
+    The CRF and SAP templates are optional, so they are never "missing".
+    """
     present = {f.kind for f in wf.files}
-    return [k for k in FileKind if k not in present]
+    return [k for k in REQUIRED_FILES if k not in present]
 
 
 def supersede_open_tickets(session: Session, wf: Workflow, actor_id: int | None) -> list[int]:
@@ -57,11 +61,25 @@ def supersede_open_tickets(session: Session, wf: Workflow, actor_id: int | None)
     return ids
 
 
+def _start_detail(wf: Workflow) -> str:
+    """The first run's activity line, saying which optional templates were given."""
+    templates = [
+        name
+        for kind, name in ((FileKind.CRF_TEMPLATE, "CRF"), (FileKind.SAP_TEMPLATE, "SAP"))
+        if wf.file(kind) is not None
+    ]
+    if templates:
+        return f"Protocol, lab feed and {' and '.join(templates)} template uploaded."
+    return "Protocol and lab feed uploaded (no templates; fields come from the protocol only)."
+
+
 def start_run(session: Session, wf: Workflow, *, actor_id: int, rerun: bool) -> None:
     """Start Phase 1 (first time or again): new run number, then build the field spec.
 
-    The field spec job reuses the confirmed spec when the templates have not changed,
-    so a re-run after a protocol or lab feed change goes straight to extraction.
+    The field spec job reuses the confirmed spec when the protocol and templates have not
+    changed (e.g. only the lab feed was fixed), so the re-run goes straight to extraction.
+    When the protocol changed, the fields are found again and the previously confirmed
+    ones are carried over, so the reviewer only checks what is new.
 
     Args:
         session: Open session (caller commits).
@@ -98,7 +116,7 @@ def start_run(session: Session, wf: Workflow, *, actor_id: int, rerun: bool) -> 
         wf,
         stage=Stage.FIELD_SPEC,
         status=WorkflowStatus.RUNNING,
-        detail=f"Run {wf.run_no} started." if rerun else "All four source files uploaded.",
+        detail=f"Run {wf.run_no} started." if rerun else _start_detail(wf),
         actor_id=actor_id,
         rerun=rerun,
     )
