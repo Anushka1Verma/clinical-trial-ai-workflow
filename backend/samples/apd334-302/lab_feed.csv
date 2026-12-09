@@ -1,0 +1,16 @@
+field_key,parameter,comparator,threshold,threshold_basis,action,threshold_high,unit,timepoint,loinc_code,action_detail
+wbc_eligibility,White blood cell count,<,3.5,absolute,exclude,,10^9/L,screening,,
+anc_eligibility,Absolute neutrophil count,<,1.5,absolute,exclude,,10^9/L,screening,,
+lymphocyte_eligibility,Lymphocyte count,<,800,absolute,exclude,,cells/uL,screening,,
+platelet_eligibility,Platelet count,<,100,absolute,exclude,,10^9/L,screening,,
+hemoglobin_eligibility,Hemoglobin,<,80,absolute,exclude,,g/L,screening,,
+bilirubin_eligibility,Total bilirubin,>,1.5,xULN,exclude,,,screening,,
+alt_ast_eligibility,ALT,>,3,xULN,exclude,,,screening,,
+alt_ast_eligibility,AST,>,3,xULN,exclude,,,screening,,
+crcl_eligibility,Creatinine clearance,<,30,absolute,exclude,,mL/min,screening,,
+liver_injury_stopping,ALT,>,8,xULN,discontinue,,,any,,
+liver_injury_stopping,AST,>,8,xULN,discontinue,,,any,,
+liver_injury_stopping,ALT,>,5,xULN,discontinue,,,any,,for > 2 weeks
+liver_injury_stopping,AST,>,5,xULN,discontinue,,,any,,for > 2 weeks
+anc_on_treatment,Absolute neutrophil count,<,1000,absolute,monitor,,cells/uL,any,,monitor closely for serious infection
+alc_interruption,Absolute lymphocyte count,<,200,absolute,interrupt_dosing,,cells/uL,any,,re-initiate only when ALC > 500 cells/uL

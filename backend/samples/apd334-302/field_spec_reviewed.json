@@ -1,0 +1,197 @@
+{
+  "fields": [
+    {
+      "key": "wbc_eligibility",
+      "label": "WBC eligibility limit",
+      "description": "Screening eligibility limit for white blood cell count.",
+      "source_template": "crf",
+      "template_location": "CRF 3.1 Hematology, Table 2 row 2",
+      "parameter": "White blood cell count",
+      "loinc_code": "6690-2",
+      "search_terms": [
+        "white blood cell count",
+        "WBC",
+        "inclusion criteria",
+        "hematological function"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "anc_eligibility",
+      "label": "ANC eligibility limit",
+      "description": "Screening eligibility limit for absolute neutrophil count.",
+      "source_template": "crf",
+      "template_location": "CRF 3.1 Hematology, Table 2 row 3",
+      "parameter": "Absolute neutrophil count",
+      "loinc_code": "751-8",
+      "search_terms": [
+        "absolute neutrophil count",
+        "ANC",
+        "inclusion criteria",
+        "hematological function"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "lymphocyte_eligibility",
+      "label": "Lymphocyte count eligibility limit",
+      "description": "Screening eligibility limit for lymphocyte count.",
+      "source_template": "crf",
+      "template_location": "CRF 3.1 Hematology, Table 2 row 4",
+      "parameter": "Lymphocyte count",
+      "loinc_code": "731-0",
+      "search_terms": [
+        "lymphocyte count",
+        "inclusion criteria",
+        "hematological function"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "platelet_eligibility",
+      "label": "Platelet eligibility limit",
+      "description": "Screening eligibility limit for platelet count.",
+      "source_template": "crf",
+      "template_location": "CRF 3.1 Hematology, Table 2 row 5",
+      "parameter": "Platelet count",
+      "loinc_code": "777-3",
+      "search_terms": [
+        "platelet count",
+        "inclusion criteria",
+        "hematological function"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "hemoglobin_eligibility",
+      "label": "Hemoglobin eligibility limit",
+      "description": "Screening eligibility limit for hemoglobin.",
+      "source_template": "crf",
+      "template_location": "CRF 3.1 Hematology, Table 2 row 6",
+      "parameter": "Hemoglobin",
+      "loinc_code": "718-7",
+      "search_terms": [
+        "hemoglobin",
+        "g/dL",
+        "inclusion criteria",
+        "hematological function"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "bilirubin_eligibility",
+      "label": "Total bilirubin eligibility limit",
+      "description": "Screening eligibility limit for total bilirubin.",
+      "source_template": "crf",
+      "template_location": "CRF 3.2 Chemistry, Table 3 row 2",
+      "parameter": "Total bilirubin",
+      "loinc_code": "1975-2",
+      "search_terms": [
+        "total bilirubin",
+        "upper limit of normal",
+        "hepatic function"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "alt_ast_eligibility",
+      "label": "ALT/AST eligibility limit",
+      "description": "Screening eligibility limit for ALT and AST (not the on-treatment liver stopping rules).",
+      "source_template": "crf",
+      "template_location": "CRF 3.2 Chemistry, Table 3 row 3",
+      "parameter": "ALT",
+      "loinc_code": null,
+      "search_terms": [
+        "ALT",
+        "AST",
+        "aminotransferase",
+        "ULN",
+        "hepatic function",
+        "inclusion criteria"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "crcl_eligibility",
+      "label": "Creatinine clearance eligibility limit",
+      "description": "Screening eligibility limit for creatinine clearance.",
+      "source_template": "crf",
+      "template_location": "CRF 3.2 Chemistry, Table 3 row 4",
+      "parameter": "Creatinine clearance",
+      "loinc_code": "2164-2",
+      "search_terms": [
+        "creatinine clearance",
+        "renal function",
+        "mL/min"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "hba1c_exclusion",
+      "label": "HbA1c exclusion limit",
+      "description": "Screening exclusion limit for hemoglobin A1c.",
+      "source_template": "crf",
+      "template_location": "CRF 3.2 Chemistry, Table 3 row 5",
+      "parameter": "Hemoglobin A1c",
+      "loinc_code": "4548-4",
+      "search_terms": [
+        "HbA1c",
+        "hemoglobin A1c",
+        "uncontrolled diabetes",
+        "exclusion criteria"
+      ],
+      "timepoint": "screening"
+    },
+    {
+      "key": "liver_injury_stopping",
+      "label": "Liver injury stopping rules",
+      "description": "During treatment: ALT/AST levels at which study treatment must be discontinued for suspected drug-induced liver injury.",
+      "source_template": "both",
+      "template_location": "CRF 5.1 Liver test monitoring; SAP 9.4 Table 1 row 3",
+      "parameter": "ALT",
+      "loinc_code": null,
+      "search_terms": [
+        "drug induced liver injury",
+        "ALT or AST",
+        "ULN",
+        "discontinued",
+        "total bilirubin"
+      ],
+      "timepoint": "any"
+    },
+    {
+      "key": "anc_on_treatment",
+      "label": "ANC limit during treatment",
+      "description": "During treatment: the ANC level reported by the unblinded Medical Monitor and what the Investigator must do (not the screening limit).",
+      "source_template": "both",
+      "template_location": "CRF 5.2 Table 4 row 2; SAP 9.4 Table 1 row 4",
+      "parameter": "Absolute neutrophil count",
+      "loinc_code": "751-8",
+      "search_terms": [
+        "ANC",
+        "cells/uL",
+        "Medical Monitor",
+        "neutrophil",
+        "serious infection"
+      ],
+      "timepoint": "any"
+    },
+    {
+      "key": "alc_interruption",
+      "label": "ALC interruption rule",
+      "description": "During treatment: the ALC level at which study treatment is interrupted, and when it may be re-initiated.",
+      "source_template": "both",
+      "template_location": "CRF 5.2 Table 4 row 3; SAP 9.4 Table 1 row 2",
+      "parameter": "Absolute lymphocyte count",
+      "loinc_code": "731-0",
+      "search_terms": [
+        "ALC",
+        "lymphocyte count",
+        "cells/uL",
+        "interrupted",
+        "reinitiated"
+      ],
+      "timepoint": "any"
+    }
+  ]
+}

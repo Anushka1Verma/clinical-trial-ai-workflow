@@ -34,3 +34,7 @@ The report cites the exact file and line for each requirement and matching field
 The verified prototype is a **local, rules-based Python CLI** using structured Markdown and CSV fixtures. The code includes an Adaption API adapter for model-backed investigator and reviewer decisions. A live run is the next milestone once `ADAPTION_API_KEY` is configured locally. The Python controller still checks the permitted actions and derives findings from the evidence it actually reads.
 
 The proof of concept uses study design specifications and synthetic data. See the [prototype README](proof-of-concept/README.md) for the input format, model-mode instructions, and a way to test the effect of changing the lab specification.
+
+## Concord backend (Phase 1)
+
+[`backend/`](backend) holds the Concord backend: a FastAPI API and background worker. Phase 1 runs end to end: CRF/SAP templates, field spec, protocol PDF, verified rules, lab feed consistency check, tickets and review, and the validated dataset. Start with [backend/README.md](backend/README.md), then read [backend/docs/walkthrough.md](backend/docs/walkthrough.md).
