@@ -1,0 +1,819 @@
+{
+  "workflow_id": 1,
+  "protocol_number": "APD334-302",
+  "title": "ELEVATE UC 12 (demo run)",
+  "run": 1,
+  "generated_at": "2026-12-09T03:35:41.753531+00:00",
+  "field_spec_fingerprint": "0a1b8964bd3a5db87f3f00ab547d51be5af20217fa212bff1a363bb98ce7482d",
+  "source_files": {
+    "crf_template": {
+      "filename": "crf_template.docx",
+      "sha256": "369f73a01cd2cda2328609fc63bbc98e0b4a19fce9fb2fdd47409e5ad9cdb81f"
+    },
+    "lab_feed": {
+      "filename": "lab_feed.csv",
+      "sha256": "ac639e08f7be02c0b0fbbb035c56f1413194abbfb1071c54ee30d995d0958299"
+    },
+    "protocol": {
+      "filename": "Prot_000.pdf",
+      "sha256": "411684306e5f64c07672f6530415d010602485bd244c377a7a53ab8b06c2d952"
+    },
+    "sap_template": {
+      "filename": "sap_template.docx",
+      "sha256": "4ccbd149b4f8953133eb6120448596d252672537c138df2bc07072210da42feb"
+    }
+  },
+  "summary": {
+    "matched": 7,
+    "corrected": 4,
+    "bypassed": 1,
+    "total": 12
+  },
+  "fields": [
+    {
+      "key": "wbc_eligibility",
+      "label": "WBC eligibility limit",
+      "parameter": "White blood cell count",
+      "loinc_code": "6690-2",
+      "status": "matched",
+      "source": "both",
+      "rules": [
+        {
+          "parameter": "White blood cell count",
+          "loinc_code": "6690-2",
+          "comparator": "<",
+          "threshold": 3.5,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "10^9/L",
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 17,
+            "quote": "Adequate hematological function defined by white blood cell count \u2265 3.5 \u00d7 10 9 /L with absolute neutrophil count (ANC) \u2265 1.5 \u00d7 10 9 /L, lymphocyte count \u2265 0.8 \u00d7 10 9 /L, platelet count \u2265 100 \u00d7 10 9 /L, and hemoglobin \u2265 8 g/dL",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator >= -> < (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening",
+              "unit read from the quote: absolute -> absolute 10^9/L"
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 2
+          }
+        ]
+      },
+      "ticket": null,
+      "resolution": null
+    },
+    {
+      "key": "anc_eligibility",
+      "label": "ANC eligibility limit",
+      "parameter": "Absolute neutrophil count",
+      "loinc_code": "751-8",
+      "status": "matched",
+      "source": "both",
+      "rules": [
+        {
+          "parameter": "absolute neutrophil count",
+          "loinc_code": "751-8",
+          "comparator": "<",
+          "threshold": 1.5,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "10^9/L",
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 17,
+            "quote": "white blood cell count \u2265 3.5 \u00d7 10 9 /L with absolute neutrophil count (ANC) \u2265 1.5 \u00d7 10 9 /L",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator >= -> < (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening",
+              "unit read from the quote: xULN -> absolute 10^9/L"
+            ],
+            "also_on_pages": [
+              31
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 3
+          }
+        ]
+      },
+      "ticket": null,
+      "resolution": null
+    },
+    {
+      "key": "lymphocyte_eligibility",
+      "label": "Lymphocyte count eligibility limit",
+      "parameter": "Lymphocyte count",
+      "loinc_code": "731-0",
+      "status": "matched",
+      "source": "both",
+      "rules": [
+        {
+          "parameter": "lymphocyte count",
+          "loinc_code": "731-0",
+          "comparator": "<",
+          "threshold": 0.8,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "10^9/L",
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 17,
+            "quote": "lymphocyte count \u2265 0.8 \u00d7 10 9 /L",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator >= -> < (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening",
+              "unit read from the quote: xULN -> absolute 10^9/L"
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 4
+          }
+        ]
+      },
+      "ticket": null,
+      "resolution": null
+    },
+    {
+      "key": "platelet_eligibility",
+      "label": "Platelet eligibility limit",
+      "parameter": "Platelet count",
+      "loinc_code": "777-3",
+      "status": "matched",
+      "source": "both",
+      "rules": [
+        {
+          "parameter": "platelet count",
+          "loinc_code": "777-3",
+          "comparator": "<",
+          "threshold": 100.0,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "10^9/L",
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 17,
+            "quote": "platelet count \u2265 100 \u00d7 10 9 /L",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator >= -> < (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening",
+              "unit read from the quote: xULN -> absolute 10^9/L"
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 5
+          }
+        ]
+      },
+      "ticket": null,
+      "resolution": null
+    },
+    {
+      "key": "hemoglobin_eligibility",
+      "label": "Hemoglobin eligibility limit",
+      "parameter": "Hemoglobin",
+      "loinc_code": "718-7",
+      "status": "matched",
+      "source": "both",
+      "rules": [
+        {
+          "parameter": "Hemoglobin",
+          "loinc_code": "718-7",
+          "comparator": "<",
+          "threshold": 8.0,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "g/dL",
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 17,
+            "quote": "hemoglobin \u2265 8 g/dL",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator >= -> < (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening",
+              "unit read from the quote: absolute -> absolute g/dL"
+            ],
+            "also_on_pages": [
+              31
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 6
+          }
+        ]
+      },
+      "ticket": null,
+      "resolution": null
+    },
+    {
+      "key": "bilirubin_eligibility",
+      "label": "Total bilirubin eligibility limit",
+      "parameter": "Total bilirubin",
+      "loinc_code": "1975-2",
+      "status": "matched",
+      "source": "both",
+      "rules": [
+        {
+          "parameter": "total bilirubin",
+          "loinc_code": "1975-2",
+          "comparator": ">",
+          "threshold": 1.5,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 17,
+            "quote": "a total bilirubin level \u2264 1.5 \u00d7 the upper limit of normal (ULN) range",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator <= -> > (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening"
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 7
+          }
+        ]
+      },
+      "ticket": null,
+      "resolution": null
+    },
+    {
+      "key": "alt_ast_eligibility",
+      "label": "ALT/AST eligibility limit",
+      "parameter": "ALT",
+      "loinc_code": null,
+      "status": "corrected",
+      "source": "protocol",
+      "rules": [
+        {
+          "parameter": "ALT",
+          "loinc_code": null,
+          "comparator": ">",
+          "threshold": 2.0,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        },
+        {
+          "parameter": "AST",
+          "loinc_code": null,
+          "comparator": ">",
+          "threshold": 2.0,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 17,
+            "quote": "Adequate hepatic function defined by a total bilirubin level \u2264 1.5 \u00d7 the upper limit of normal (ULN) range and aspartate aminotransferase (AST) and alanine aminotransferase (ALT) levels \u2264 2.0 \u00d7 ULN.",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator <= -> > (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening",
+              "quote names ALT and AST: one rule for each"
+            ],
+            "also_on_pages": []
+          },
+          {
+            "passage_id": 17,
+            "quote": "Adequate hepatic function defined by a total bilirubin level \u2264 1.5 \u00d7 the upper limit of normal (ULN) range and aspartate aminotransferase (AST) and alanine aminotransferase (ALT) levels \u2264 2.0 \u00d7 ULN.",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator <= -> > (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening",
+              "quote names ALT and AST: one rule for each"
+            ],
+            "also_on_pages": []
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 8
+          },
+          {
+            "line": 9
+          }
+        ]
+      },
+      "ticket": "TCK-0001",
+      "resolution": {
+        "action": "use_protocol",
+        "reason": "Protocol Amendment 3.0 is the source of truth.",
+        "by": "Priya Nair",
+        "at": "2026-12-09T03:35:41.703312"
+      }
+    },
+    {
+      "key": "crcl_eligibility",
+      "label": "Creatinine clearance eligibility limit",
+      "parameter": "Creatinine clearance",
+      "loinc_code": "2164-2",
+      "status": "bypassed",
+      "source": "reviewer",
+      "rules": null,
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 17,
+            "quote": "Adequate renal function defined by an estimated glomerular filtration rate \u2265 30 mL/min/1.73 m 2 by the Chronic Kidney Disease Epidemiology Collaboration equation at screening",
+            "section": "Other general inclusion criteria:",
+            "pages": [
+              5
+            ],
+            "page": 5,
+            "criterion": "inclusion",
+            "normalized": [
+              "inclusion criterion: comparator >= -> < (the condition that excludes)",
+              "eligibility criterion: timepoint any -> screening",
+              "unit read from the quote: absolute -> absolute mL/min/1.73m2"
+            ],
+            "also_on_pages": [
+              31
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 10
+          }
+        ]
+      },
+      "ticket": "TCK-0002",
+      "resolution": {
+        "action": "bypass",
+        "reason": "Not stated in the protocol; left empty for query.",
+        "by": "Priya Nair",
+        "at": "2026-12-09T03:35:41.715691"
+      }
+    },
+    {
+      "key": "hba1c_exclusion",
+      "label": "HbA1c exclusion limit",
+      "parameter": "Hemoglobin A1c",
+      "loinc_code": "4548-4",
+      "status": "corrected",
+      "source": "protocol",
+      "rules": [
+        {
+          "parameter": "Hemoglobin A1c",
+          "loinc_code": "4548-4",
+          "comparator": ">",
+          "threshold": 9.0,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "%",
+          "timepoint": "screening",
+          "action": "exclude",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 21,
+            "quote": "Uncontrolled diabetes as determined by hemoglobin A1c (HbA1c) > 9% at screening, or subjects with diabetes with significant comorbid conditions such as retinopathy",
+            "section": "Exclusions related to general health:",
+            "pages": [
+              8
+            ],
+            "page": 8,
+            "criterion": "exclusion",
+            "normalized": [
+              "eligibility criterion: timepoint any -> screening",
+              "unit read from the quote: xULN -> absolute %"
+            ]
+          }
+        ],
+        "lab_feed": []
+      },
+      "ticket": "TCK-0003",
+      "resolution": {
+        "action": "use_protocol",
+        "reason": "Rule is in the protocol; lab feed to be updated.",
+        "by": "Priya Nair",
+        "at": "2026-12-09T03:35:41.726527"
+      }
+    },
+    {
+      "key": "liver_injury_stopping",
+      "label": "Liver injury stopping rules",
+      "parameter": "ALT",
+      "loinc_code": null,
+      "status": "corrected",
+      "source": "protocol",
+      "rules": [
+        {
+          "parameter": "ALT",
+          "loinc_code": null,
+          "comparator": ">",
+          "threshold": 8.0,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "any",
+          "action": "discontinue",
+          "action_detail": ""
+        },
+        {
+          "parameter": "AST",
+          "loinc_code": null,
+          "comparator": ">",
+          "threshold": 8.0,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "any",
+          "action": "discontinue",
+          "action_detail": ""
+        },
+        {
+          "parameter": "ALT",
+          "loinc_code": null,
+          "comparator": ">",
+          "threshold": 5.0,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "any",
+          "action": "discontinue",
+          "action_detail": ""
+        },
+        {
+          "parameter": "AST",
+          "loinc_code": null,
+          "comparator": ">",
+          "threshold": 5.0,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "any",
+          "action": "discontinue",
+          "action_detail": ""
+        },
+        {
+          "parameter": "ALT",
+          "loinc_code": null,
+          "comparator": ">",
+          "threshold": 3.0,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "any",
+          "action": "discontinue",
+          "action_detail": ""
+        },
+        {
+          "parameter": "AST",
+          "loinc_code": null,
+          "comparator": ">",
+          "threshold": 3.0,
+          "threshold_high": null,
+          "threshold_basis": "xULN",
+          "unit": null,
+          "timepoint": "any",
+          "action": "discontinue",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 86,
+            "quote": "ALT or AST > 8 \u00d7 ULN",
+            "section": "5.1. Discontinuation from Study Treatment",
+            "pages": [
+              35,
+              36
+            ],
+            "page": 35,
+            "criterion": "other",
+            "normalized": [
+              "quote names ALT and AST: one rule for each"
+            ]
+          },
+          {
+            "passage_id": 86,
+            "quote": "ALT or AST > 8 \u00d7 ULN",
+            "section": "5.1. Discontinuation from Study Treatment",
+            "pages": [
+              35,
+              36
+            ],
+            "page": 35,
+            "criterion": "other",
+            "normalized": [
+              "quote names ALT and AST: one rule for each"
+            ]
+          },
+          {
+            "passage_id": 86,
+            "quote": "ALT or AST > 5 \u00d7 ULN for > 2 weeks",
+            "section": "5.1. Discontinuation from Study Treatment",
+            "pages": [
+              35,
+              36
+            ],
+            "page": 35,
+            "criterion": "other",
+            "normalized": [
+              "quote names ALT and AST: one rule for each"
+            ]
+          },
+          {
+            "passage_id": 86,
+            "quote": "ALT or AST > 5 \u00d7 ULN for > 2 weeks",
+            "section": "5.1. Discontinuation from Study Treatment",
+            "pages": [
+              35,
+              36
+            ],
+            "page": 35,
+            "criterion": "other",
+            "normalized": [
+              "quote names ALT and AST: one rule for each"
+            ]
+          },
+          {
+            "passage_id": 86,
+            "quote": "ALT or AST > 3 \u00d7 ULN and (total bilirubin > 2 \u00d7 ULN or international normalized ratio > 1.5)",
+            "section": "5.1. Discontinuation from Study Treatment",
+            "pages": [
+              35,
+              36
+            ],
+            "page": 35,
+            "criterion": "other",
+            "normalized": [
+              "quote names ALT and AST: one rule for each"
+            ],
+            "also_on_pages": []
+          },
+          {
+            "passage_id": 86,
+            "quote": "ALT or AST > 3 \u00d7 ULN and (total bilirubin > 2 \u00d7 ULN or international normalized ratio > 1.5)",
+            "section": "5.1. Discontinuation from Study Treatment",
+            "pages": [
+              35,
+              36
+            ],
+            "page": 35,
+            "criterion": "other",
+            "normalized": [
+              "quote names ALT and AST: one rule for each"
+            ],
+            "also_on_pages": []
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 11
+          },
+          {
+            "line": 12
+          },
+          {
+            "line": 13
+          },
+          {
+            "line": 14
+          }
+        ]
+      },
+      "ticket": "TCK-0004",
+      "resolution": {
+        "action": "use_protocol",
+        "reason": "Protocol Amendment 3.0 is the source of truth.",
+        "by": "Priya Nair",
+        "at": "2026-12-09T03:35:41.735867"
+      }
+    },
+    {
+      "key": "anc_on_treatment",
+      "label": "ANC limit during treatment",
+      "parameter": "Absolute neutrophil count",
+      "loinc_code": "751-8",
+      "status": "matched",
+      "source": "both",
+      "rules": [
+        {
+          "parameter": "Absolute neutrophil count",
+          "loinc_code": "751-8",
+          "comparator": "<",
+          "threshold": 1000.0,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "cells/\u03bcL",
+          "timepoint": "any",
+          "action": "monitor",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 148,
+            "quote": "ANC < 1000 cells/\u03bcL",
+            "section": "9.8.4. Efficacy-Related Biomarkers",
+            "pages": [
+              55
+            ],
+            "page": 55,
+            "criterion": "other",
+            "normalized": [
+              "unit read from the quote: absolute -> absolute cells/\u03bcL"
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 15
+          }
+        ]
+      },
+      "ticket": null,
+      "resolution": null
+    },
+    {
+      "key": "alc_interruption",
+      "label": "ALC interruption rule",
+      "parameter": "Absolute lymphocyte count",
+      "loinc_code": "731-0",
+      "status": "corrected",
+      "source": "protocol",
+      "rules": [
+        {
+          "parameter": "absolute lymphocyte count",
+          "loinc_code": "731-0",
+          "comparator": "<",
+          "threshold": 200.0,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "cells/\u00b5L",
+          "timepoint": "any",
+          "action": "interrupt_dosing",
+          "action_detail": ""
+        },
+        {
+          "parameter": "absolute lymphocyte count",
+          "loinc_code": "731-0",
+          "comparator": ">",
+          "threshold": 500.0,
+          "threshold_high": null,
+          "threshold_basis": "absolute",
+          "unit": "cells/\u00b5L",
+          "timepoint": "any",
+          "action": "monitor",
+          "action_detail": ""
+        }
+      ],
+      "evidence": {
+        "protocol": [
+          {
+            "passage_id": 149,
+            "quote": "If the ALC is confirmed below the 200 cells/\u00b5L limit, study treatment should be interrupted and should not be reinitiated if the ALC remains below this threshold.",
+            "cited_passage_id": 148,
+            "section": "9.8.4. Efficacy-Related Biomarkers",
+            "pages": [
+              55
+            ],
+            "page": 55,
+            "criterion": "other",
+            "normalized": [
+              "unit read from the quote: absolute -> absolute cells/\u00b5L"
+            ]
+          },
+          {
+            "passage_id": 149,
+            "quote": "Re-initiation of the study treatment can only be considered when ALC > 500 cells/\u00b5L.",
+            "section": "9.8.4. Efficacy-Related Biomarkers",
+            "pages": [
+              55
+            ],
+            "page": 55,
+            "criterion": "other",
+            "normalized": [
+              "unit read from the quote: absolute -> absolute cells/\u00b5L"
+            ]
+          }
+        ],
+        "lab_feed": [
+          {
+            "line": 16
+          }
+        ]
+      },
+      "ticket": "TCK-0005",
+      "resolution": {
+        "action": "use_protocol",
+        "reason": "Protocol Amendment 3.0 is the source of truth.",
+        "by": "Priya Nair",
+        "at": "2026-12-09T03:35:41.746611+00:00"
+      }
+    }
+  ]
+}
